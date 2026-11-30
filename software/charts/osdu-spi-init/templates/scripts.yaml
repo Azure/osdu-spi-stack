@@ -74,8 +74,10 @@ data:
         return payload["access_token"]
   wait.py: |
     """Poll an HTTP endpoint until it returns an expected status code."""
+    import os
     import sys
     import time
+    import urllib.error
     import urllib.request
 
 
@@ -103,6 +105,50 @@ data:
             time.sleep(delay)
         print(f"ERROR: {url} did not return {expected} after {attempts} attempts")
         return False
+
+
+    def wait_for_partition(
+        partition: str,
+        token: str,
+        seconds: float,
+        delay: float = 2.0,
+        timeout: float = 5.0,
+    ) -> bool:
+        """Poll the partition record as the caller until it returns 200.
+
+        A service replica that looks up a partition before its record exists
+        caches the miss for five minutes, and an unauthenticated lookup answers
+        403 either way. The last attempt may overrun by delay plus timeout.
+        """
+        host = os.environ.get("PARTITION_HOST", "http://partition.osdu.svc.cluster.local")
+        url = f"{host}/api/partition/v1/partitions/{partition}"
+        req = urllib.request.Request(
+            url,
+            headers={
+                "Accept": "application/json",
+                "Authorization": f"Bearer {token}",
+                "data-partition-id": partition,
+            },
+        )
+        deadline = time.monotonic() + seconds
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                code = urllib.request.urlopen(req, timeout=timeout).getcode()
+            except urllib.error.HTTPError as e:
+                code = e.code
+            except Exception:
+                code = 0
+            if code == 200:
+                print(f"  {url} -> {code} (after {attempt} attempt(s))")
+                return True
+            if attempt == 1 or attempt % 30 == 0:
+                print(f"  {url} -> {code} (attempt {attempt})")
+            if time.monotonic() >= deadline:
+                print(f"ERROR: {url} did not return 200 within {seconds:.0f}s (last: {code})")
+                return False
+            time.sleep(delay)
   init_partition.py: |
     """Register a partition record with the partition service.
 
@@ -187,12 +233,11 @@ data:
   init_entitlements.py: |
     """Seed entitlements root groups for a partition.
 
-    Partition creation and the entitlements partition cache converge
-    asynchronously. Retry each POST while entitlements reports that the
-    partition is not valid. Tenant provisioning succeeds on 200 or 409; each
-    of SYSTEM_GROUPS, set only for the primary partition, is then created as
-    this identity, which makes it the group's OWNER, and succeeds on 200, 201,
-    or 409.
+    Wait for the partition record before naming the partition to entitlements,
+    then retry each POST while a replica reports that the partition is not
+    valid. Tenant provisioning succeeds on 200 or 409; each of SYSTEM_GROUPS,
+    set only for the primary partition, is then created as this identity,
+    which makes it the group's OWNER, and succeeds on 200, 201, or 409.
     """
     import json
     import os
@@ -203,7 +248,7 @@ data:
 
     sys.path.insert(0, "/scripts")
     from auth import get_token
-    from wait import wait_for_status
+    from wait import wait_for_partition, wait_for_status
 
     PARTITION = os.environ["PARTITION"]
     SYSTEM_GROUPS = [g.strip() for g in os.environ.get("SYSTEM_GROUPS", "").split(",") if g.strip()]
@@ -214,6 +259,8 @@ data:
     INFO_URL = f"{ENTITLEMENTS_HOST}/api/entitlements/v2/info"
     POST_URL = f"{ENTITLEMENTS_HOST}/api/entitlements/v2/tenant-provisioning"
     GROUPS_URL = f"{ENTITLEMENTS_HOST}/api/entitlements/v2/groups"
+    # The record wait and the POST retries share the Job's activeDeadlineSeconds.
+    PARTITION_RECORD_WAIT = 240
     PROVISION_ATTEMPTS = 150
     RETRY_DELAY = 2.0
 
@@ -261,6 +308,9 @@ data:
         print("  Acquiring bearer token via Workload Identity...")
         token = get_token()
 
+        if not wait_for_partition(PARTITION, token, PARTITION_RECORD_WAIT):
+            return 1
+
         code = post(POST_URL, b"", token)
         if code == 409:
             print("  Tenant already provisioned; treating as success.")
@@ -290,9 +340,10 @@ data:
     property onto the partition has no Azure equivalent and is dropped.
 
     Flow:
-      1. Wait for legal /info to return 200 and the partition record to
-         exist. Both already hold when this Job starts; the gates cover a
-         re-run against a partly torn-down cluster.
+      1. Wait for legal /info to return 200 and for an authenticated read of
+         the partition record to return 200. Both already hold on a fresh
+         deploy; a partition added later starts this Job and partition-init
+         together, and a re-run can meet a partly torn-down cluster.
       2. Resolve the partition's blob endpoint from Key Vault
          ({partition}-storage-account-blob-endpoint), the same sensitive
          property path every service uses.
@@ -324,7 +375,7 @@ data:
 
     sys.path.insert(0, "/scripts")
     from auth import get_token
-    from wait import wait_for_status
+    from wait import wait_for_partition, wait_for_status
 
     # Must match AZURE_STORAGE_CONTAINER_NAME in services/legal.yaml; the
     # container is created per partition by infra/modules/partition.bicep.
@@ -334,14 +385,14 @@ data:
 
     # The Job's activeDeadlineSeconds must cover the worst case of these, or
     # the pod dies before printing an outcome: each poll attempt costs
-    # WAIT_DELAY plus WAIT_SOCKET_TIMEOUT, and REQUEST_BUDGET covers eight
-    # 60 s calls.
+    # WAIT_DELAY plus WAIT_SOCKET_TIMEOUT, the record wait may overrun by one
+    # attempt, and REQUEST_BUDGET covers eight 60 s calls.
     WAIT_DELAY = 2.0
     WAIT_SOCKET_TIMEOUT = 5.0
     REQUEST_TIMEOUT = 60
     REQUEST_BUDGET = 480
     LEGAL_INFO_ATTEMPTS = 200
-    PARTITION_RECORD_ATTEMPTS = 120
+    PARTITION_RECORD_WAIT = 833
     LEGAL_AUTHZ_ATTEMPTS = 100
 
     # Overrides entries in legal's DefaultCountryCode.json. Malaysia must stay
@@ -482,11 +533,7 @@ data:
         legal_tag = os.environ["LEGAL_TAG"]
         keyvault_name = os.environ["KEYVAULT_NAME"]
         legal_host = os.environ.get("LEGAL_HOST", "http://legal.osdu.svc.cluster.local")
-        partition_host = os.environ.get(
-            "PARTITION_HOST", "http://partition.osdu.svc.cluster.local"
-        )
         info_url = f"{legal_host}/api/legal/v1/info"
-        partition_get_url = f"{partition_host}/api/partition/v1/partitions/{partition}"
         legaltags_url = f"{legal_host}/api/legal/v1/legaltags"
 
         print(f"Legal bootstrap for '{partition}' (tag: {legal_tag})")
@@ -500,10 +547,13 @@ data:
         ):
             outcome("service_timeout")
             return 1
-        if not wait_for_status(
-            partition_get_url,
-            {200, 401, 403},
-            attempts=PARTITION_RECORD_ATTEMPTS,
+
+        print("  Acquiring bearer token via Workload Identity...")
+        token = get_token()
+        if not wait_for_partition(
+            partition,
+            token,
+            PARTITION_RECORD_WAIT,
             delay=WAIT_DELAY,
             timeout=WAIT_SOCKET_TIMEOUT,
         ):
@@ -527,8 +577,6 @@ data:
         if not catalog_staged:
             print("  Continuing to the tag POST; the tag is the deliverable.")
 
-        print("  Acquiring bearer token via Workload Identity...")
-        token = get_token()
         auth_headers = {
             "Authorization": f"Bearer {token}",
             "data-partition-id": partition,
@@ -623,10 +671,11 @@ data:
     configured member manage them afterwards.
 
     Flow:
-      1. Wait for entitlements /info to return 200. Any later call that a
-         replica answers with 403 "Invalid data partition id" is retried for
-         up to PARTITION_WAIT seconds across the run, as init_entitlements.py
-         does, since each replica's partition cache converges on its own.
+      1. Wait for entitlements /info to return 200, then for the partition
+         record to exist. Any later call that a replica answers with 403
+         "Invalid data partition id" is retried, since each replica's partition
+         cache converges on its own. The record wait and those retries share
+         PARTITION_WAIT seconds across the run.
       2. GET /groups as the owner; the email domain is whatever entitlements
          was deployed with. With member users, refuse before any write when
          the listing carries more than MAX_USER_GROUPS service.<name>.user
@@ -641,7 +690,7 @@ data:
     Every exit prints "entitlements-members outcome: <code>", one of: seeded,
     already_member, group_missing, group_rejected, member_rejected,
     verify_failed, too_many_user_groups, config_missing, service_timeout,
-    auth_failed, unexpected_error, and
+    partition_record_timeout, auth_failed, unexpected_error, and
     writes the same line, with the failure detail, to the pod termination
     message so spi status can name the member and group that failed.
     The Job renders only in the non-gating osdu-spi-members release; spi
@@ -658,7 +707,7 @@ data:
 
     sys.path.insert(0, "/scripts")
     from auth import get_token
-    from wait import wait_for_status
+    from wait import wait_for_partition, wait_for_status
 
     ROOT_GROUPS = (
         "users",
@@ -687,8 +736,8 @@ data:
     # creates, then a write and a read per root group), and up to
     # MAX_USER_GROUPS plus len(MEMBER_USER_GROUPS) more write-and-read pairs
     # plus a users write for the one member user, and a write-and-read pair for
-    # the one system group. Partition retries add at most
-    # PARTITION_WAIT plus one delay and one more call.
+    # the one system group. The record wait and partition retries add at most
+    # PARTITION_WAIT plus one record attempt, one delay, and one more call.
     REQUEST_TIMEOUT = 30
     REQUEST_BUDGET = 1620
     PARTITION_WAIT = 600
@@ -699,6 +748,7 @@ data:
     TERMINATION_MESSAGE_PATH = os.environ.get(
         "TERMINATION_MESSAGE_PATH", "/dev/termination-log"
     )
+    partition_wait = PARTITION_WAIT
     partition_deadline = None
 
 
@@ -728,7 +778,7 @@ data:
             if code != 403 or "Invalid data partition id" not in payload:
                 return code, payload
             if partition_deadline is None:
-                partition_deadline = time.monotonic() + PARTITION_WAIT
+                partition_deadline = time.monotonic() + partition_wait
             if time.monotonic() >= partition_deadline:
                 return code, payload
             print("  Partition is not visible to this entitlements replica yet; retrying...")
@@ -744,6 +794,7 @@ data:
 
 
     def main() -> int:
+        global partition_wait
         missing = [name for name in REQUIRED_ENV if not os.environ.get(name)]
         if missing:
             outcome("config_missing", f"missing environment: {', '.join(missing)}")
@@ -773,8 +824,16 @@ data:
             return 1
 
         print("  Acquiring bearer token via Workload Identity...")
+        token = get_token()
+        wait_started = time.monotonic()
+        if not wait_for_partition(
+            partition, token, PARTITION_WAIT, delay=WAIT_DELAY, timeout=WAIT_SOCKET_TIMEOUT
+        ):
+            outcome("partition_record_timeout", f"partition record {partition} did not answer 200")
+            return 1
+        partition_wait = max(0.0, PARTITION_WAIT - (time.monotonic() - wait_started))
         headers = {
-            "Authorization": f"Bearer {get_token()}",
+            "Authorization": f"Bearer {token}",
             "Accept": "application/json",
             "Content-Type": "application/json",
             "data-partition-id": partition,

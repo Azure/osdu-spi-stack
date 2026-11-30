@@ -457,11 +457,13 @@ def test_legal_init_deadline_covers_its_wait_budget(init_scripts):
     const = _script_constants(init_scripts["init_legal.py"])
     attempts = (
         const["LEGAL_INFO_ATTEMPTS"]
-        + const["PARTITION_RECORD_ATTEMPTS"]
         + const["LEGAL_AUTHZ_ATTEMPTS"]
+        + 1  # the record wait's overrun
     )
     budget = (
-        attempts * (const["WAIT_DELAY"] + const["WAIT_SOCKET_TIMEOUT"]) + const["REQUEST_BUDGET"]
+        attempts * (const["WAIT_DELAY"] + const["WAIT_SOCKET_TIMEOUT"])
+        + const["PARTITION_RECORD_WAIT"]
+        + const["REQUEST_BUDGET"]
     )
 
     docs = _render(["opendes"])
@@ -469,6 +471,20 @@ def test_legal_init_deadline_covers_its_wait_budget(init_scripts):
     core = _jobs(docs, "partition-init")[0]
     assert legal["spec"]["activeDeadlineSeconds"] >= budget
     assert core["spec"]["activeDeadlineSeconds"] == 600
+
+
+def test_entitlements_init_deadline_covers_the_record_wait_and_the_retries(init_scripts):
+    """A full record wait must leave the same pod room for the stale-replica
+    retry of its first POST."""
+    const = _script_constants(init_scripts["init_entitlements.py"])
+    overrun = 2.0 + 5.0  # wait_for_partition's default delay and timeout
+    budget = (
+        const["PARTITION_RECORD_WAIT"]
+        + overrun
+        + const["PROVISION_ATTEMPTS"] * const["RETRY_DELAY"]
+    )
+    job = _jobs(_render(["opendes"]), "entitlements-init")[0]
+    assert job["spec"]["activeDeadlineSeconds"] >= budget
 
 
 # auth.get_token's urlopen call in scripts.yaml uses timeout=60.
@@ -498,6 +514,7 @@ def test_members_deadline_covers_its_wait_budget(init_scripts):
     calls += 2 * len(_env(job)["SYSTEM_GROUPS"].split(","))
     assert const["REQUEST_BUDGET"] >= _TOKEN_TIMEOUT + calls * const["REQUEST_TIMEOUT"]
     budget += const["PARTITION_WAIT"] + const["PARTITION_RETRY_DELAY"] + const["REQUEST_TIMEOUT"]
+    budget += const["WAIT_DELAY"] + const["WAIT_SOCKET_TIMEOUT"]
 
     assert job["spec"]["activeDeadlineSeconds"] >= budget
 
@@ -609,6 +626,7 @@ def test_entitlements_init_retries_until_partition_is_visible(init_scripts, monk
     setattr(auth, "get_token", lambda: "test-token")
     wait = types.ModuleType("wait")
     setattr(wait, "wait_for_status", lambda *args, **kwargs: True)
+    setattr(wait, "wait_for_partition", lambda *args, **kwargs: True)
     monkeypatch.setitem(sys.modules, "auth", auth)
     monkeypatch.setitem(sys.modules, "wait", wait)
 
@@ -649,6 +667,7 @@ def test_entitlements_init_fails_fast_on_unrelated_forbidden(init_scripts, monke
     setattr(auth, "get_token", lambda: "test-token")
     wait = types.ModuleType("wait")
     setattr(wait, "wait_for_status", lambda *args, **kwargs: True)
+    setattr(wait, "wait_for_partition", lambda *args, **kwargs: True)
     monkeypatch.setitem(sys.modules, "auth", auth)
     monkeypatch.setitem(sys.modules, "wait", wait)
 
@@ -692,6 +711,7 @@ def test_entitlements_init_creates_the_system_groups_after_provisioning(
     setattr(auth, "get_token", lambda: "test-token")
     wait = types.ModuleType("wait")
     setattr(wait, "wait_for_status", lambda *args, **kwargs: True)
+    setattr(wait, "wait_for_partition", lambda *args, **kwargs: True)
     monkeypatch.setitem(sys.modules, "auth", auth)
     monkeypatch.setitem(sys.modules, "wait", wait)
 
@@ -778,13 +798,19 @@ def _run_members(
     setattr(auth, "get_token", lambda: "test-token")
     wait = types.ModuleType("wait")
     setattr(wait, "wait_for_status", lambda *args, **kwargs: routes.get("info", True))
+    clock = [0.0]
+    sleeps: list[float] = []
+
+    def wait_for_partition(*args, **kwargs) -> bool:
+        clock[0] += routes.get("record_wait", 0.0)
+        return routes.get("partition", True)
+
+    setattr(wait, "wait_for_partition", wait_for_partition)
     monkeypatch.setitem(sys.modules, "auth", auth)
     monkeypatch.setitem(sys.modules, "wait", wait)
 
     namespace: dict[str, object] = {"__name__": "init_members_test"}
     exec(init_scripts["init_members.py"], namespace)
-    clock = [0.0]
-    sleeps: list[float] = []
 
     def sleep(seconds: float) -> None:
         sleeps.append(seconds)
@@ -1062,6 +1088,14 @@ def test_members_times_out_waiting_for_entitlements(init_scripts, monkeypatch, c
     assert result.calls == []
 
 
+def test_members_times_out_waiting_for_the_partition_record(init_scripts, monkeypatch, capsys):
+    result = _run_members(init_scripts, monkeypatch, capsys, partition=False)
+
+    assert result.exit_code == 1
+    assert "entitlements-members outcome: partition_record_timeout" in result.stdout
+    assert result.calls == []
+
+
 _STALE_PARTITION = b'{"code":403,"message":"Invalid data partition id"}'
 
 
@@ -1105,6 +1139,20 @@ def test_members_stops_retrying_the_partition_after_the_wait(init_scripts, monke
         "entitlements-members outcome: group_missing: GET /groups returned 403 for the owner"
     )
     assert sum(result.sleeps) == const["PARTITION_WAIT"]
+
+
+def test_members_record_wait_spends_the_partition_budget(init_scripts, monkeypatch, capsys):
+    const = _script_constants(init_scripts["init_members.py"])
+    result = _run_members(
+        init_scripts,
+        monkeypatch,
+        capsys,
+        record_wait=400.0,
+        groups=_http_error(403, _STALE_PARTITION),
+    )
+
+    assert result.exit_code == 1
+    assert sum(result.sleeps) == const["PARTITION_WAIT"] - 400.0
 
 
 def test_members_fails_on_transport_error(init_scripts, monkeypatch, capsys):
@@ -1295,6 +1343,14 @@ def legal_init(init_scripts, tmp_path, monkeypatch, capsys):
         wait = importlib.util.module_from_spec(spec)
         monkeypatch.setitem(sys.modules, "wait", wait)
         spec.loader.exec_module(wait)
+        clock = [0.0]
+
+        def sleep(seconds: float) -> None:
+            clock[0] += seconds
+
+        monkeypatch.setattr(
+            wait, "time", types.SimpleNamespace(sleep=sleep, monotonic=lambda: clock[0])
+        )
 
         # The script prepends /scripts to sys.path; hand it a copy to mutate.
         monkeypatch.setattr(sys, "path", list(sys.path))
@@ -1478,11 +1534,107 @@ def test_legal_init_times_out_waiting_for_legal(legal_init):
     assert result.routed("keyvault") == []
 
 
-def test_legal_init_times_out_waiting_for_partition_record(legal_init):
-    result = legal_init({"partition_record": _responds(404)})
+@pytest.mark.parametrize("code", [404, 401, 403, 500])
+def test_legal_init_times_out_waiting_for_partition_record(legal_init, code):
+    result = legal_init({"partition_record": _http_error(code)})
     assert result.exit_code == 1
     assert "legal-init outcome: partition_record_timeout" in result.stdout
     assert result.routed("keyvault") == []
+    assert result.routed("legaltags_get") == []
+
+    gate = result.routed("partition_record")[0]
+    assert gate.headers["authorization"] == "Bearer fake-token"
+    assert gate.headers["data-partition-id"] == "opendes"
+
+
+# --- partition record gate ---------------------------------------------------
+
+_GATED = ("init_entitlements.py", "init_members.py", "init_legal.py")
+
+
+def _run_gated(init_scripts, tmp_path, monkeypatch, script, record_codes):
+    """Execute a gated script with the real wait.py and a fake clock that charges
+    a record read its full timeout. Returns the exit code, each request's (route,
+    partition header), and the elapsed time; the partition record answers from
+    ``record_codes``, whose last entry repeats."""
+    env = {**_BASE_ENV, "MEMBERS": "deployer-client-id"}
+    for name, value in env.items():
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    monkeypatch.setenv("TERMINATION_MESSAGE_PATH", str(tmp_path / "termination-log"))
+
+    auth = types.ModuleType("auth")
+    auth.__dict__["get_token"] = _fake_get_token
+    wait = types.ModuleType("wait")
+    exec(init_scripts["wait.py"], wait.__dict__)
+    monkeypatch.setitem(sys.modules, "auth", auth)
+    monkeypatch.setitem(sys.modules, "wait", wait)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+
+    clock = [0.0]
+
+    def sleep(seconds: float) -> None:
+        clock[0] += seconds
+
+    fake_time = types.SimpleNamespace(sleep=sleep, monotonic=lambda: clock[0])
+    wait.__dict__["time"] = fake_time
+    codes = list(record_codes)
+    calls: list[tuple[str, str | None]] = []
+
+    def urlopen(req, timeout=None):
+        url = req.full_url
+        headers = {key.lower(): value for key, value in req.headers.items()}
+        if "/api/partition/v1/partitions/" in url:
+            assert headers["authorization"] == "Bearer fake-token"
+            assert timeout is not None and timeout == 5.0
+            clock[0] += timeout
+            code = codes.pop(0) if len(codes) > 1 else codes[0]
+            calls.append((f"record {code}", headers.get("data-partition-id")))
+            if code != 200:
+                return _http_error(code)(url)
+            return _responds(200)(url)
+        if url.endswith("/info"):
+            return _responds(200)(url)
+        calls.append((url, headers.get("data-partition-id")))
+        return _http_error(418)(url)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    namespace: dict[str, object] = {"__name__": "gated"}
+    exec(init_scripts[script], namespace)
+    if "time" in namespace:
+        namespace["time"] = fake_time
+    main = cast(Callable[[], int], namespace["main"])
+    return main(), calls, clock[0]
+
+
+@pytest.mark.parametrize("script", _GATED)
+def test_no_service_is_given_the_partition_before_its_record_exists(
+    init_scripts, tmp_path, monkeypatch, capsys, script
+):
+    """A replica asked about a partition early caches the miss for five minutes."""
+    _, calls, _ = _run_gated(init_scripts, tmp_path, monkeypatch, script, [404, 403, 0, 200])
+
+    routes = [route for route, _ in calls]
+    assert routes[:4] == ["record 404", "record 403", "record 0", "record 200"]
+    assert len(routes) > 4, "the script stopped at the gate"
+    assert any(partition == "opendes" for _, partition in calls[4:])
+
+
+@pytest.mark.parametrize("script", _GATED)
+def test_a_record_that_never_appears_fails_the_job_without_calling_a_service(
+    init_scripts, tmp_path, monkeypatch, capsys, script
+):
+    exit_code, calls, elapsed = _run_gated(init_scripts, tmp_path, monkeypatch, script, [404])
+
+    assert exit_code == 1
+    assert {route for route, _ in calls} == {"record 404"}
+
+    const = _script_constants(init_scripts[script])
+    limit = const.get("PARTITION_RECORD_WAIT") or const["PARTITION_WAIT"]
+    overrun = 2.0 + 5.0
+    assert limit <= elapsed <= limit + overrun, "the deadline tests budget this wait"
 
 
 # --- load_records.py execution harness ---------------------------------------
