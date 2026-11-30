@@ -91,11 +91,11 @@ resources:
 activeDeadlineSeconds: 600
 
 # -- activeDeadlineSeconds for the legal Jobs. init_legal.py's worst case is
-#    3300 s; test_legal_init_deadline_covers_its_wait_budget recomputes it.
+#    3420 s; test_legal_init_deadline_covers_its_wait_budget recomputes it.
 legalActiveDeadlineSeconds: 3600
 
 # -- activeDeadlineSeconds for the members Jobs. init_members.py's worst case
-#    is 2465 s; test_members_deadline_covers_its_wait_budget recomputes it.
+#    is 2472 s; test_members_deadline_covers_its_wait_budget recomputes it.
 membersActiveDeadlineSeconds: 2520
 
 # -- The scripts treat 409 as success, so a retried failure is a real error.
