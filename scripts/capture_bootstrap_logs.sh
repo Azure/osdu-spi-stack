@@ -37,7 +37,9 @@ JOB_LINES+='|[0-9]+ attempts$|within [0-9]+s \(last: [0-9]+\)$|outcome: [a-z_]+'
 JOB_LINES+="|(Partition|Entitlements|Legal) bootstrap for '[a-z0-9-]+'"
 JOB_LINES+='|not visible to [a-z ]+|Token acquisition failed: [0-9]+)'
 JOB_LINES+='|^[^ ]+ [A-Za-z_.]+(Error|Exception)'
-SERVICES="partition entitlements"
+# Flux names each release <targetNamespace>-<name>; the chart uses it for the
+# pod label and the container.
+SERVICES="osdu-partition osdu-entitlements"
 SERVICE_LINES='^.*(/partitions/|via partition service|Invalid data partition id|tenant-provisioning).*'
 
 KUBECTL_TIMEOUT=--request-timeout=60s

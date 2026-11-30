@@ -5,6 +5,7 @@
 """Runs scripts/capture_bootstrap_logs.sh against a kubectl stub."""
 
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from spi.shell import run_process
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "capture_bootstrap_logs.sh"
+CHART_DIR = REPO_ROOT / "software" / "charts" / "osdu-spi-service"
 SMOKE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "smoke.yml"
 BASH = shutil.which("bash")
 
@@ -27,7 +29,7 @@ BODY = f'{{"oid": "{GUID}", "email": "someone@example.com", "vault": "kv-secret"
 STUB = f"""#!/bin/sh
 case "$*" in
   "get pods"*"component=entitlements-init"*) echo pod/entitlements-init-opendes-abc12 ;;
-  "get pods"*"name=entitlements"*) echo pod/entitlements-1; echo pod/entitlements-2 ;;
+  "get pods"*"name=osdu-entitlements "*) echo pod/osdu-entitlements-1; echo pod/osdu-entitlements-2 ;;
   "logs"*"entitlements-init-opendes"*)
     echo '2026-01-01T00:00:00Z   POST http://entitlements/tenant-provisioning -> 403'
     echo '2026-01-01T00:00:01Z   http://partition/partitions/opendes -> 200 (after 3 attempt(s))'
@@ -38,7 +40,7 @@ case "$*" in
     echo '2026-01-01T00:00:06Z ERROR: http://partition did not return 200 within 240s (last: 404)'
     echo '2026-01-01T00:00:07Z Token acquisition failed: 401 {BODY}'
     echo '2026-01-01T00:00:08Z urllib.error.URLError: <{BODY}>' ;;
-  "logs"*"entitlements-1"*)
+  "logs"*"osdu-entitlements-1 -c osdu-entitlements "*)
     echo '2026-01-01T00:00:00Z user-id=someone app-id={GUID} oid={GUID} Error getting tenant: opendes via partition service. {JWT}'
     echo '2026-01-01T00:00:01Z unrelated request' ;;
 esac
@@ -91,6 +93,37 @@ def test_job_status_lines_are_kept_and_response_bodies_dropped(tmp_path):
         assert dropped not in log
 
 
+@pytest.mark.skipif(shutil.which("helm") is None, reason="Helm not installed")
+def test_service_names_match_what_the_chart_deploys():
+    match = re.search(r'^SERVICES="([^"]+)"$', SCRIPT.read_text(encoding="utf-8"), re.MULTILINE)
+    assert match is not None
+
+    for name in match.group(1).split():
+        service = name.removeprefix("osdu-")
+        manifest = REPO_ROOT / "software" / "stacks" / "osdu" / "services" / f"{service}.yaml"
+        release = next(
+            doc
+            for doc in yaml.safe_load_all(manifest.read_text(encoding="utf-8"))
+            if doc["kind"] == "HelmRelease"
+        )
+        default_name = f"{release['spec']['targetNamespace']}-{release['metadata']['name']}"
+        release_name = release["spec"].get("releaseName", default_name)
+        rendered = run_process(
+            ["helm", "template", release_name, str(CHART_DIR)]
+            + ["--set", "image.repository=x", "--set", "image.tag=y"],
+            capture_output=True,
+            text=True,
+        )
+        assert rendered.returncode == 0, rendered.stderr
+        template = next(
+            doc["spec"]["template"]
+            for doc in yaml.safe_load_all(rendered.stdout)
+            if doc and doc["kind"] == "Deployment"
+        )
+        assert template["metadata"]["labels"]["app.kubernetes.io/name"] == name
+        assert name in [c["name"] for c in template["spec"]["containers"]]
+
+
 def test_a_component_without_pods_is_recorded(tmp_path):
     _, out = _capture(tmp_path)
 
@@ -102,11 +135,11 @@ def test_every_replica_keeps_its_partition_lookups_and_loses_tokens(tmp_path):
     code, out = _capture(tmp_path)
 
     assert code == 0
-    log = (out / "entitlements-1.log").read_text(encoding="utf-8")
+    log = (out / "osdu-entitlements-1.log").read_text(encoding="utf-8")
     assert "Error getting tenant: opendes" in log
     for dropped in (JWT, GUID, "someone", "unrelated"):
         assert dropped not in log
-    assert (out / "entitlements-2.log").read_text(encoding="utf-8") == ""
+    assert (out / "osdu-entitlements-2.log").read_text(encoding="utf-8") == ""
 
 
 def test_a_missing_kubectl_never_fails_the_job(tmp_path):
