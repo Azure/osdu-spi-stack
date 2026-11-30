@@ -177,8 +177,9 @@ jobs:
     runs-on: ubuntu-latest
     # Core-profile budget: ~30 min for layers 0a-5a, schema-load's 155 min
     # Kustomization timeout, ~30 min for spi-osdu-reference behind it (230
-    # min, the --timeout below), plus setup steps and up to ~15 min of HTTPS
-    # probe retries. tests/test_smoke_workflow.py checks the arithmetic.
+    # min, the --timeout below), plus setup steps, up to ~15 min of HTTPS probe
+    # retries, and 10 min for the bootstrap logs. tests/test_smoke_workflow.py
+    # checks the arithmetic.
     timeout-minutes: 270
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -254,6 +255,24 @@ jobs:
       - name: Acceptance probe (HTTPS terminates)
         if: ${{ needs.provision.outputs.profile != 'bare' }}
         run: bash scripts/probe_gateway.sh https
+
+      - name: Capture bootstrap logs
+        # Passing runs too: a lost bootstrap race can still converge.
+        if: ${{ !cancelled() && needs.provision.outputs.profile == 'core' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        run: bash scripts/capture_bootstrap_logs.sh "smoke-${{ github.run_id }}"
+
+      - name: Upload bootstrap logs artifact
+        if: ${{ !cancelled() && needs.provision.outputs.profile == 'core' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-bootstrap-logs-${{ github.run_id }}
+          path: bootstrap-logs/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Capture diagnostics on failure
         if: failure()
