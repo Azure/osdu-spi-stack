@@ -250,7 +250,8 @@ def test_verify_gate_outlives_the_schema_load_and_reference_timeouts():
 
     # Setup steps run before the wait and the HTTPS probe retries after it,
     # so the margin over --timeout must cover the probe's worst-case retry
-    # budget (scripts/probe_gateway.sh) plus a setup allowance.
+    # budget (scripts/probe_gateway.sh), the bootstrap log steps, and a setup
+    # allowance.
     https_step = _steps(verify)["Acceptance probe (HTTPS terminates)"]["run"]
     assert "probe_gateway.sh https" in https_step, (
         "the HTTPS acceptance probe step must call scripts/probe_gateway.sh"
@@ -267,14 +268,18 @@ def test_verify_gate_outlives_the_schema_load_and_reference_timeouts():
     ) / 60
 
     setup_buffer_minutes = 15  # checkout, tool installs, az login, get-credentials
-    required_margin_minutes = probe_minutes + setup_buffer_minutes
+    bootstrap_log_minutes = sum(
+        int(_steps(verify)[name]["timeout-minutes"])
+        for name in ("Capture bootstrap logs", "Upload bootstrap logs artifact")
+    )
+    required_margin_minutes = probe_minutes + bootstrap_log_minutes + setup_buffer_minutes
 
     margin_minutes = int(verify["timeout-minutes"]) - wait_timeout_minutes
     assert margin_minutes >= required_margin_minutes, (
         "verify job timeout-minutes must reserve enough margin over the "
         "wait_for_flux_ready.sh --timeout to cover the HTTPS probe's own retry "
-        "budget plus setup headroom, so a healthy core run isn't cancelled while "
-        "its probes are still running"
+        "budget, the bootstrap log steps, and setup headroom, so a healthy core "
+        "run isn't cancelled while they are still running"
     )
 
 
