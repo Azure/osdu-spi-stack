@@ -121,6 +121,11 @@ gh run view <run-id> --log --job <job-id>
 gh run download <run-id> --name smoke-diagnostics-<run-id>
 ```
 
+A core run that reaches the verify job also uploads `smoke-bootstrap-logs-<run-id>`,
+on success as well as failure, kept 14 days: the bootstrap Job logs and the
+entitlements and partition log lines about partition lookups. A partition
+lookup before `partition-init` completes shows there even when the run passes.
+
 Diagnostics artifacts are produced by verify-failure handling. A provisioning
 failure may have only job logs, and cancellation can prevent artifact upload.
 Review diagnostic content before sharing it.
@@ -146,5 +151,5 @@ the cleanup logs rather than assuming the next sweep will resolve the failure.
 - [Deployment lifecycle](deployment-lifecycle.md): the deployment exercised by smoke.
 - [Smoke workflow](../../.github/workflows/smoke.yml): job conditions, token caching, the renewable kubectl login, and timeouts.
 - [Sweeper workflow](../../.github/workflows/sweeper.yml) and [script](../../scripts/sweep_orphan_rgs.sh): schedule and selection rules.
-- [Readiness wait](../../scripts/wait_for_flux_ready.sh) and [diagnostic capture](../../scripts/capture_diagnostics.sh): verification and failure artifacts.
+- [Readiness wait](../../scripts/wait_for_flux_ready.sh), [diagnostic capture](../../scripts/capture_diagnostics.sh), and [bootstrap logs](../../scripts/capture_bootstrap_logs.sh): verification and run artifacts.
 - [Federated token refresher](../../scripts/refresh_federated_token.sh): the assertion file kubectl exchanges during long waits.
