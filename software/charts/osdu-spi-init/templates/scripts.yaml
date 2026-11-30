@@ -259,16 +259,18 @@ data:
     INFO_URL = f"{ENTITLEMENTS_HOST}/api/entitlements/v2/info"
     POST_URL = f"{ENTITLEMENTS_HOST}/api/entitlements/v2/tenant-provisioning"
     GROUPS_URL = f"{ENTITLEMENTS_HOST}/api/entitlements/v2/groups"
-    # The record wait and the POST retries share the Job's activeDeadlineSeconds.
-    PARTITION_RECORD_WAIT = 240
-    PROVISION_ATTEMPTS = 150
+    # Seconds from the script's start for the record to appear, readiness and the
+    # token included. It and the retries share the Job's activeDeadlineSeconds.
+    PARTITION_RECORD_BY = 80
+    # Every POST shares this; it outlasts a replica's cached miss (300 s).
+    STALE_REPLICA_WAIT = 310
     RETRY_DELAY = 2.0
+    REQUEST_TIMEOUT = 120
 
 
-    def post(url: str, body: bytes, token: str) -> int:
+    def post(url: str, body: bytes, token: str, retry_until: float) -> int:
         """POST until entitlements knows the partition; return the final status."""
-        code = 0
-        for attempt in range(1, PROVISION_ATTEMPTS + 1):
+        while True:
             req = urllib.request.Request(
                 url,
                 data=body,
@@ -281,7 +283,7 @@ data:
                 },
             )
             try:
-                resp = urllib.request.urlopen(req, timeout=120)
+                resp = urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT)
                 code = resp.getcode()
                 payload = resp.read().decode(errors="replace")
             except urllib.error.HTTPError as e:
@@ -291,15 +293,15 @@ data:
             print(f"  POST {url} -> {code}")
             print(payload)
             if code == 403 and "Invalid data partition id" in payload:
-                if attempt < PROVISION_ATTEMPTS:
+                if time.monotonic() < retry_until:
                     print("  Partition is not visible to entitlements yet; retrying...")
                     time.sleep(RETRY_DELAY)
                     continue
             return code
-        return code
 
 
     def main() -> int:
+        record_by = time.monotonic() + PARTITION_RECORD_BY
         print(f"Entitlements bootstrap for '{PARTITION}'")
 
         if not wait_for_status(INFO_URL, {200}, attempts=600, delay=2.0):
@@ -308,10 +310,11 @@ data:
         print("  Acquiring bearer token via Workload Identity...")
         token = get_token()
 
-        if not wait_for_partition(PARTITION, token, PARTITION_RECORD_WAIT):
+        if not wait_for_partition(PARTITION, token, max(0.0, record_by - time.monotonic())):
             return 1
 
-        code = post(POST_URL, b"", token)
+        retry_until = time.monotonic() + STALE_REPLICA_WAIT
+        code = post(POST_URL, b"", token, retry_until)
         if code == 409:
             print("  Tenant already provisioned; treating as success.")
         elif code != 200:
@@ -319,7 +322,7 @@ data:
 
         for name in SYSTEM_GROUPS:
             body = json.dumps({"name": name, "description": "Guards the system database"})
-            code = post(GROUPS_URL, body.encode(), token)
+            code = post(GROUPS_URL, body.encode(), token, retry_until)
             if code == 409:
                 print(f"  {name} already exists; treating as success.")
             elif code not in (200, 201):

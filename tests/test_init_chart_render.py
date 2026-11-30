@@ -474,17 +474,81 @@ def test_legal_init_deadline_covers_its_wait_budget(init_scripts):
 
 
 def test_entitlements_init_deadline_covers_the_record_wait_and_the_retries(init_scripts):
-    """A full record wait must leave the same pod room for the stale-replica
-    retry of its first POST."""
+    """A full record wait must leave the same pod room to outlast a replica's
+    cached miss, and for a request in flight when the retries end."""
     const = _script_constants(init_scripts["init_entitlements.py"])
+    pod_start = 20
     overrun = 2.0 + 5.0  # wait_for_partition's default delay and timeout
     budget = (
-        const["PARTITION_RECORD_WAIT"]
+        pod_start
+        + const["PARTITION_RECORD_BY"]
+        + _TOKEN_TIMEOUT
         + overrun
-        + const["PROVISION_ATTEMPTS"] * const["RETRY_DELAY"]
+        + const["STALE_REPLICA_WAIT"]
+        + const["RETRY_DELAY"]
+        + const["REQUEST_TIMEOUT"]
     )
     job = _jobs(_render(["opendes"]), "entitlements-init")[0]
     assert job["spec"]["activeDeadlineSeconds"] >= budget
+    assert const["STALE_REPLICA_WAIT"] > 300
+
+
+@pytest.mark.parametrize("request_seconds", [0.1, 5.0])
+@pytest.mark.parametrize("readiness", [10.0, 79.0])
+def test_entitlements_init_spends_one_clock_across_its_waits(
+    init_scripts, monkeypatch, capsys, readiness, request_seconds
+):
+    """Readiness and the token come out of the record wait, and the group POST
+    out of the tenant POST's retries."""
+    monkeypatch.setenv("PARTITION", "opendes")
+    monkeypatch.setenv("SYSTEM_GROUPS", "service.system-schema-service.editors")
+    const = _script_constants(init_scripts["init_entitlements.py"])
+    clock = [0.0]
+    gate: dict[str, float] = {}
+
+    def spend(seconds: float, result=None):
+        clock[0] += seconds
+        return result
+
+    def wait_for_partition(partition, token, seconds):
+        gate["seconds"] = seconds
+        spend(seconds)
+        gate["passed"] = clock[0]
+        return True
+
+    auth = types.ModuleType("auth")
+    setattr(auth, "get_token", lambda: spend(59.0, "test-token"))
+    wait = types.ModuleType("wait")
+    setattr(wait, "wait_for_status", lambda *args, **kwargs: spend(readiness, True))
+    setattr(wait, "wait_for_partition", wait_for_partition)
+    monkeypatch.setitem(sys.modules, "auth", auth)
+    monkeypatch.setitem(sys.modules, "wait", wait)
+    namespace: dict[str, object] = {"__name__": "init_entitlements_test"}
+    exec(init_scripts["init_entitlements.py"], namespace)
+    namespace["time"] = types.SimpleNamespace(
+        sleep=lambda seconds: spend(seconds), monotonic=lambda: clock[0]
+    )
+
+    def urlopen(req, timeout):
+        spend(request_seconds)
+        if req.full_url.endswith("/tenant-provisioning") and clock[0] > gate["passed"] + 150:
+            return _FakeResponse(200, b"{}")
+        raise urllib.error.HTTPError(
+            req.full_url,
+            403,
+            "error",
+            email.message.Message(),
+            io.BytesIO(b'{"message":"Invalid data partition id"}'),
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+    assert cast(Callable[[], int], namespace["main"])() == 1
+    assert gate["seconds"] == max(0.0, const["PARTITION_RECORD_BY"] - readiness - 59.0)
+    retried = clock[0] - gate["passed"]
+    assert const["STALE_REPLICA_WAIT"] <= retried
+    assert retried <= const["STALE_REPLICA_WAIT"] + const["RETRY_DELAY"] + request_seconds
+    assert "/groups -> 403" in capsys.readouterr().out
 
 
 # auth.get_token's urlopen call in scripts.yaml uses timeout=60.
@@ -1632,7 +1696,11 @@ def test_a_record_that_never_appears_fails_the_job_without_calling_a_service(
     assert {route for route, _ in calls} == {"record 404"}
 
     const = _script_constants(init_scripts[script])
-    limit = const.get("PARTITION_RECORD_WAIT") or const["PARTITION_WAIT"]
+    limit = next(
+        const[name]
+        for name in ("PARTITION_RECORD_BY", "PARTITION_RECORD_WAIT", "PARTITION_WAIT")
+        if name in const
+    )
     overrun = 2.0 + 5.0
     assert limit <= elapsed <= limit + overrun, "the deadline tests budget this wait"
 
