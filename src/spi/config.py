@@ -83,6 +83,7 @@ class Config(BaseModel):
     no_access_identity_name: str = ""
     external_dns_identity_name: str = ""
     keyvault_name: str = ""
+    secret_vault_name: str = ""
     acr_name: str = ""
     ingress_mode: IngressMode = IngressMode.AZURE
     dns_zone: str = ""  # dns mode: auto-discovered if empty
@@ -106,6 +107,7 @@ class Config(BaseModel):
         # Key Vault allows 24 alphanumeric characters, ACR 50.
         safe_env = env.replace("-", "").replace("_", "")
         keyvault_name = f"osdu{safe_env}{name_suffix}"[:24] if env else "osduspistack"
+        secret_vault_name = f"osdusv{safe_env}{name_suffix}"[:24] if env else "osduspisecret"
         acr_name = f"osdu{safe_env}{name_suffix}"[:50] if env else "osduspistack"
         identity_name = f"{cluster_name}-osdu-identity"
         deploy_identity_name = f"{cluster_name}-deployer"
@@ -124,6 +126,7 @@ class Config(BaseModel):
             no_access_identity_name=no_access_identity_name,
             external_dns_identity_name=external_dns_identity_name,
             keyvault_name=keyvault_name,
+            secret_vault_name=secret_vault_name,
             acr_name=acr_name,
             **kwargs,
         )

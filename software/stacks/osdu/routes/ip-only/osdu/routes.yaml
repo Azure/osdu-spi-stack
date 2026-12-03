@@ -161,6 +161,22 @@ spec:
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
+  name: secret
+  namespace: osdu
+spec:
+  parentRefs:
+    - name: spi-gateway
+      namespace: platform
+  rules:
+    - matches:
+        - path: { type: PathPrefix, value: /api/secret/ }
+      backendRefs:
+        - name: secret
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
   name: workflow
   namespace: osdu
 spec:

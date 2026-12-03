@@ -34,6 +34,10 @@ param clusterName string
 @description('Globally unique name of the Key Vault that stores OSDU configuration secrets.')
 param keyVaultName string
 
+@description('Globally unique name of the Key Vault the secret service stores callers\' secrets in, kept apart from the configuration vault.')
+#disable-next-line secure-secrets-in-params
+param secretVaultName string
+
 @description('Globally unique name of the registry used for custom OSDU images.')
 param acrName string
 
@@ -102,6 +106,14 @@ module keyvaultModule 'modules/keyvault.bicep' = {
   }
 }
 
+module secretVaultModule 'modules/keyvault.bicep' = {
+  name: 'spi-secret-keyvault'
+  params: {
+    name: secretVaultName
+    location: location
+  }
+}
+
 module acrModule 'modules/acr.bicep' = {
   name: 'spi-acr'
   params: {
@@ -166,6 +178,7 @@ module rbacModule 'modules/rbac.bicep' = {
     forkDeployerPrincipalId: identityModule.outputs.deployIdentityPrincipalId
     clusterName: clusterName
     keyVaultName: keyVaultName
+    secretVaultName: secretVaultName
     acrName: acrName
     commonStorageName: commonStorageName
     partitionStorageNames: partitionStorageNames
@@ -173,6 +186,7 @@ module rbacModule 'modules/rbac.bicep' = {
   }
   dependsOn: [
     keyvaultModule
+    secretVaultModule
     acrModule
     storageCommonModule
     partitionModules
@@ -231,6 +245,13 @@ resource secretKeyvaultUri 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
   name: 'keyvault-uri'
   parent: keyVault
   properties: { value: keyvaultModule.outputs.uri }
+}
+
+resource secretSecretServiceKeyvaultUri 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
+  name: 'secret-service-keyvault-uri'
+  parent: keyVault
+  properties: { value: secretVaultModule.outputs.uri }
+  dependsOn: [ keyvaultModule ]
 }
 
 resource secretSystemStorage 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {

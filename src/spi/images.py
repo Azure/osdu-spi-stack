@@ -96,6 +96,7 @@ IMAGE_REGISTRY: dict[str, ImageRegistryEntry] = {
     "indexer-queue": ImageRegistryEntry("services/indexer-queue.yaml"),
     "file": ImageRegistryEntry("services/file.yaml"),
     "dataset": ImageRegistryEntry("services/dataset.yaml"),
+    "secret": ImageRegistryEntry("services/secret.yaml"),
     "workflow": ImageRegistryEntry("services/workflow.yaml"),
     "crs-conversion": ImageRegistryEntry("services-reference/crs-conversion.yaml"),
     "crs-catalog": ImageRegistryEntry("services-reference/crs-catalog.yaml"),

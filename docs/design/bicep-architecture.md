@@ -31,7 +31,7 @@ records the resource-provider and template boundaries.
 |---|---|
 | `vnet.bicep` | VNet, private subnets, NAT gateway and public IP; called by `aks.bicep` in every ingress mode |
 | `identity.bicep` | Shared OSDU identity and federated ServiceAccount bindings; environment deploy identity |
-| `keyvault.bicep`, `acr.bicep` | Vault and registry resources |
+| `keyvault.bicep`, `acr.bicep` | Vault and registry resources; a second vault holds the secret service's data, with Secrets Officer for the workload identity on that vault only |
 | `cosmos-gremlin.bicep` | Shared entitlements graph and Cosmos-native data-plane role |
 | `storage-common.bicep` | Shared blob/table Storage account |
 | `partition.bicep` | One partition's Cosmos SQL data and role, Service Bus, Storage, metadata and `DISABLED` credential placeholders |

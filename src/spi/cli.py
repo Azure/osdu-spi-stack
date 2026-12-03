@@ -251,6 +251,7 @@ def _show_config(config: Config):
         table.add_row("Branch", config.repo_branch)
     table.add_row("Data Partitions", ", ".join(config.data_partitions))
     table.add_row("Key Vault", config.keyvault_name)
+    table.add_row("Secret Vault", config.secret_vault_name)
     if config.profile is not Profile.BARE:
         table.add_row("Ingress Mode", config.ingress_mode.value)
         if config.ingress_mode == IngressMode.DNS and config.dns_zone:

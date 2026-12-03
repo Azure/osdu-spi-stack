@@ -654,46 +654,45 @@ def _ensure_istio_cni_chaining(config: Config):
 
 
 def _recover_soft_deleted_keyvault(config: Config):
-    """If the target Key Vault was previously soft-deleted, recover it.
+    """If either of the stack's Key Vaults was previously soft-deleted, recover it.
 
     Bicep would otherwise fail with "vault name already exists in this
     region" when attempting to create a vault whose soft-deleted twin
     still occupies the namespace.
     """
-    deleted_check = run_command(
-        [
-            "az",
-            "keyvault",
-            "list-deleted",
-            "--query",
-            f"[?name=='{config.keyvault_name}']",
-            "--output",
-            "json",
-        ],
-        description=f"Check for soft-deleted Key Vault: {config.keyvault_name}",
-        check=False,
-        display=False,
-    )
-    deleted_vaults = json.loads(deleted_check.stdout or "[]")
-    if deleted_vaults:
-        console.print(
-            f"\n[warning]Recovering soft-deleted Key Vault '{config.keyvault_name}'...[/warning]"
-        )
-        run_command(
+    for name in (config.keyvault_name, config.secret_vault_name):
+        deleted_check = run_command(
             [
                 "az",
                 "keyvault",
-                "recover",
-                "--name",
-                config.keyvault_name,
-                "--resource-group",
-                config.resource_group,
+                "list-deleted",
+                "--query",
+                f"[?name=='{name}']",
                 "--output",
                 "json",
             ],
-            description=f"Recover Key Vault: {config.keyvault_name}",
+            description=f"Check for soft-deleted Key Vault: {name}",
+            check=False,
+            display=False,
         )
-        display_result(f"Key Vault {config.keyvault_name} recovered")
+        deleted_vaults = json.loads(deleted_check.stdout or "[]")
+        if deleted_vaults:
+            console.print(f"\n[warning]Recovering soft-deleted Key Vault '{name}'...[/warning]")
+            run_command(
+                [
+                    "az",
+                    "keyvault",
+                    "recover",
+                    "--name",
+                    name,
+                    "--resource-group",
+                    config.resource_group,
+                    "--output",
+                    "json",
+                ],
+                description=f"Recover Key Vault: {name}",
+            )
+            display_result(f"Key Vault {name} recovered")
 
 
 def _build_bicep_params(
@@ -715,6 +714,7 @@ def _build_bicep_params(
         "clusterName": config.cluster_name,
         "externalDnsIdentityName": config.external_dns_identity_name,
         "keyVaultName": config.keyvault_name,
+        "secretVaultName": config.secret_vault_name,
         "acrName": config.acr_name,
         "dataPartitions": config.data_partitions,
         "primaryPartition": config.primary_partition,

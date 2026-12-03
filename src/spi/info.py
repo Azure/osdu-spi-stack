@@ -87,6 +87,7 @@ _OSDU_API_PATHS = [
     ("indexer-queue", "/api/indexer-queue/v1/"),
     ("file", "/api/file/v2/"),
     ("dataset", "/api/dataset/v1/"),
+    ("secret", "/api/secret/v2/"),
     ("workflow", "/api/workflow/v1/"),
     ("unit", "/api/unit/v3/"),
     ("crs-catalog", "/api/crs/catalog/v2/"),
