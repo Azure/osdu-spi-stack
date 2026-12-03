@@ -1896,14 +1896,21 @@ def apply_image_lock(
 
 
 def missing_lock_names(lock: dict) -> list[str]:
-    """Services the stack expects in the image lock that the lock has no entry for."""
+    """Services the stack expects in the image lock that the lock has no entry for.
+
+    Raises PinError when only one of schema and schema-load is missing: the
+    loader must come from the locked schema commit, which a backfill cannot pick.
+    """
 
     data = lock.get("data") or {}
-    return [
-        name
-        for name in image_lock_names()
-        if not data.get(f"{image_lock_key(name)}_IMAGE_REPOSITORY")
-    ]
+    # `<SERVICE>_IMAGE` is the one key every lock carries; older locks lack the rest.
+    missing = [name for name in image_lock_names() if not data.get(f"{image_lock_key(name)}_IMAGE")]
+    if (SCHEMA_SERVICE_NAME in missing) != (SCHEMA_LOAD_SERVICE_NAME in missing):
+        raise PinError(
+            "the image lock records only one of schema and schema-load, which resolve "
+            "as a pair; rerun with --refresh-images"
+        )
+    return missing
 
 
 def backfill_image_lock(

@@ -335,7 +335,7 @@ def _resolved_images() -> dict[str, ResolvedImage]:
 def _complete_lock(*, without: tuple[str, ...] = ()) -> dict:
     return {
         "data": {
-            f"{image_lock_key(name)}_IMAGE_REPOSITORY": f"registry/{name}"
+            f"{image_lock_key(name)}_IMAGE": f"registry/{name}:tag"
             for name in image_lock_names()
             if name not in without
         }

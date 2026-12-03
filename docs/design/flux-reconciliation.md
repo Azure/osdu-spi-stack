@@ -325,8 +325,8 @@ source. Do not rely on that command to fetch a new commit while suspended.
 
 | Command | Current behavior |
 |---|---|
-| `spi reconcile` | Refresh cluster configuration, reset `RetriesExceeded` HelmReleases, and request reconciliation; leave source suspension unchanged |
-| `spi reconcile --resume` | Refresh cluster configuration, then set the source's `spec.suspend` to `false` |
+| `spi reconcile` | Refresh cluster configuration, add image lock entries for services the lock lacks, reset `RetriesExceeded` HelmReleases, and request reconciliation; leave source suspension unchanged |
+| `spi reconcile --resume` | Refresh cluster configuration and add missing image lock entries, then set the source's `spec.suspend` to `false` |
 | `spi reconcile --suspend` | Set the Git source's `spec.suspend` to `true` |
 | `spi reconcile --refresh-images` | Refresh cluster configuration and the image lock, preserve pins, reset `RetriesExceeded` HelmReleases, reconcile dependent layers in order; leave suspension unchanged |
 

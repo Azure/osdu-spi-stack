@@ -1063,6 +1063,14 @@ class TestApplyImageLock:
         assert set(saved) == {"storage", "_concurrent"}
 
 
+def _entries(*services):
+    data = _canonical_data(*services)
+    for service in services:
+        key = service.upper().replace("-", "_")
+        data[f"{key}_IMAGE"] = f"{data[f'{key}_IMAGE_REPOSITORY']}:{data[f'{key}_IMAGE_TAG']}"
+    return data
+
+
 class TestBackfillImageLock:
     def _image(self, name):
         return ResolvedImage(name, f"repo/{name}-main", "e" * 40, "now", "sha256:new")
@@ -1070,7 +1078,7 @@ class TestBackfillImageLock:
     def test_adds_the_missing_service_and_leaves_the_rest_alone(self, monkeypatch):
         names = [name for name in image_lock_names() if name != "dataset"]
         data = {
-            **_canonical_data(*names),
+            **_entries(*names),
             "IMAGE_RESOLVED_AT": "then",
             "IMAGE_COUNT": str(len(names)),
             "STORAGE_DO_NOT_DISRUPT": "true",
@@ -1093,7 +1101,7 @@ class TestBackfillImageLock:
         assert pins.decode_trusted_repos(calls["box"][0]) == _TRUSTED
 
     def test_an_entry_already_present_on_the_fresh_read_is_kept(self, monkeypatch):
-        data = _canonical_data(*image_lock_names())
+        data = _entries(*image_lock_names())
         calls = _wire_lock(monkeypatch, _lock(data=dict(data)))
 
         added = pins.backfill_image_lock({"dataset": self._image("dataset")})
@@ -1101,6 +1109,25 @@ class TestBackfillImageLock:
         assert added == []
         written, _ = calls["patch"]
         assert written["DATASET_IMAGE_REPOSITORY"] == "repo/dataset-master"
+
+    def test_a_legacy_entry_counts_as_present(self):
+        data = {
+            f"{name.upper().replace('-', '_')}_IMAGE": f"registry/{name}:feedface"
+            for name in image_lock_names()
+            if name != "dataset"
+        }
+
+        assert pins.missing_lock_names(_lock(data=data)) == ["dataset"]
+
+    @pytest.mark.parametrize("absent", ["schema", "schema-load"])
+    def test_a_split_schema_pair_is_refused_on_the_fresh_read(self, monkeypatch, absent):
+        names = [name for name in image_lock_names() if name not in (absent, "dataset")]
+        calls = _wire_lock(monkeypatch, _lock(data=_entries(*names)))
+
+        with pytest.raises(PinError, match="schema and schema-load"):
+            pins.backfill_image_lock({"dataset": self._image("dataset")})
+
+        assert calls["patch"] is None
 
 
 class TestLockMutationConflicts:
