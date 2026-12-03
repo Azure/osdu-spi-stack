@@ -18,7 +18,7 @@ Everything Bicep can express lives in ``infra/aks.bicep``,
 ``infra/main.bicep``, and ``infra/flux.bicep`` (the last deployed from
 ``deploy.py`` after Kubernetes bootstrap). The imperative steps here are the
 ones ARM cannot make or the CLI must sequence itself: creating the resource
-group Bicep deploys into, branching on a soft-deleted Key Vault, merging the
+group Bicep deploys into, branching on soft-deleted Key Vaults, merging the
 kubeconfig, enabling Istio CNI chaining, which the provider rejects at
 creation, and granting the signed-in principal cluster-admin on the cluster,
 kept here so the propagation poll runs before the first kubectl call.
@@ -40,7 +40,7 @@ from typing import Any, Dict, Optional, Tuple
 import typer
 
 from .bicep import run_bicep_deployment
-from .config import RG_DECLARATION_TAG, RG_SUFFIX_TAG, Config
+from .config import RG_DECLARATION_TAG, RG_SUFFIX_TAG, Config, with_suffix
 from .console import console, display_result
 from .paths import INFRA_ROOT
 from .permissions import AKS_RBAC_CLUSTER_ADMIN_ROLE_ID
@@ -66,39 +66,28 @@ def _system_pool_vm_size() -> str:
 # the suffix in Config.from_env.
 
 
-def _with_suffix(base: str, suffix: str, limit: int) -> str:
-    """Append the per-subscription suffix and truncate to the Azure limit.
-
-    The base is truncated first so a long env name cannot clip the suffix
-    off and reintroduce global-name collisions.
-    """
-    if not suffix:
-        return base[:limit]
-    return f"{base[: max(0, limit - len(suffix))]}{suffix}"
-
-
 def _storage_name(prefix: str, env: str, suffix: str = "") -> str:
     """Generate a storage account name (lowercase alphanumeric, 3-24 chars)."""
     safe = (prefix + env).replace("-", "").replace("_", "").lower()
-    return _with_suffix(safe, suffix, 24)
+    return with_suffix(safe, suffix, 24)
 
 
 def _sb_name(partition: str, env: str, suffix: str = "") -> str:
     """Service Bus namespace name."""
     base = f"osdu-{env}-{partition}-bus"
-    return _with_suffix(base, f"-{suffix}" if suffix else "", 50)
+    return with_suffix(base, f"-{suffix}" if suffix else "", 50)
 
 
 def _cosmos_sql_name(partition: str, env: str, suffix: str = "") -> str:
     """CosmosDB SQL account name for a partition."""
     base = f"osdu-{env}-{partition}-cosmos"
-    return _with_suffix(base, f"-{suffix}" if suffix else "", 44)
+    return with_suffix(base, f"-{suffix}" if suffix else "", 44)
 
 
 def _cosmos_gremlin_name(env: str, suffix: str = "") -> str:
     """CosmosDB Gremlin account name."""
     base = f"osdu-{env}-graph"
-    return _with_suffix(base, f"-{suffix}" if suffix else "", 44)
+    return with_suffix(base, f"-{suffix}" if suffix else "", 44)
 
 
 def create_resource_group(config: Config):
@@ -653,47 +642,63 @@ def _ensure_istio_cni_chaining(config: Config):
     display_result("Istio CNI chaining enabled")
 
 
-def _recover_soft_deleted_keyvault(config: Config):
-    """If the target Key Vault was previously soft-deleted, recover it.
-
-    Bicep would otherwise fail with "vault name already exists in this
-    region" when attempting to create a vault whose soft-deleted twin
-    still occupies the namespace.
-    """
-    deleted_check = run_command(
-        [
-            "az",
-            "keyvault",
-            "list-deleted",
-            "--query",
-            f"[?name=='{config.keyvault_name}']",
-            "--output",
-            "json",
-        ],
-        description=f"Check for soft-deleted Key Vault: {config.keyvault_name}",
+def _soft_deleted_keyvault(name: str) -> Optional[Dict[str, Any]]:
+    result = run_command(
+        ["az", "keyvault", "list-deleted", "--query", f"[?name=='{name}']", "--output", "json"],
+        description=f"Check for soft-deleted Key Vault: {name}",
         check=False,
         display=False,
     )
-    deleted_vaults = json.loads(deleted_check.stdout or "[]")
-    if deleted_vaults:
-        console.print(
-            f"\n[warning]Recovering soft-deleted Key Vault '{config.keyvault_name}'...[/warning]"
-        )
+    deleted = json.loads(result.stdout or "[]")
+    return deleted[0] if deleted else None
+
+
+def _deleted_vault_resource_group(deleted: Dict[str, Any]) -> str:
+    parts = (deleted.get("properties") or {}).get("vaultId", "").split("/")
+    lowered = [p.lower() for p in parts]
+    return parts[lowered.index("resourcegroups") + 1] if "resourcegroups" in lowered else ""
+
+
+def _clear_soft_deleted_keyvaults(config: Config):
+    """Recover the configuration vault and purge the secret vault if either is soft-deleted.
+
+    Bicep would otherwise fail with "vault name already exists in this
+    region". The configuration vault's values are rewritten on every deploy,
+    but the secret vault holds what callers stored, which a reset must shed.
+    """
+    if _soft_deleted_keyvault(config.keyvault_name):
+        name = config.keyvault_name
+        console.print(f"\n[warning]Recovering soft-deleted Key Vault '{name}'...[/warning]")
         run_command(
             [
                 "az",
                 "keyvault",
                 "recover",
                 "--name",
-                config.keyvault_name,
+                name,
                 "--resource-group",
                 config.resource_group,
                 "--output",
                 "json",
             ],
-            description=f"Recover Key Vault: {config.keyvault_name}",
+            description=f"Recover Key Vault: {name}",
         )
-        display_result(f"Key Vault {config.keyvault_name} recovered")
+        display_result(f"Key Vault {name} recovered")
+    deleted = _soft_deleted_keyvault(config.secret_vault_name)
+    if deleted:
+        name = config.secret_vault_name
+        owner = _deleted_vault_resource_group(deleted)
+        if owner.lower() != config.resource_group.lower():
+            raise RuntimeError(
+                f"Soft-deleted Key Vault '{name}' belonged to resource group "
+                f"'{owner or 'unknown'}', not '{config.resource_group}'; refusing to purge it."
+            )
+        console.print(f"\n[warning]Purging soft-deleted Key Vault '{name}'...[/warning]")
+        run_command(
+            ["az", "keyvault", "purge", "--name", name, "--location", config.location],
+            description=f"Purge Key Vault: {name}",
+        )
+        display_result(f"Key Vault {name} purged")
 
 
 def _build_bicep_params(
@@ -715,6 +720,7 @@ def _build_bicep_params(
         "clusterName": config.cluster_name,
         "externalDnsIdentityName": config.external_dns_identity_name,
         "keyVaultName": config.keyvault_name,
+        "secretVaultName": config.secret_vault_name,
         "acrName": config.acr_name,
         "dataPartitions": config.data_partitions,
         "primaryPartition": config.primary_partition,
@@ -920,7 +926,7 @@ def provision_azure_infra(
         )
 
     if not dry_run:
-        _recover_soft_deleted_keyvault(config)
+        _clear_soft_deleted_keyvaults(config)
 
     header = "Previewing" if dry_run else "Deploying"
     console.print(f"\n[bold]{header} Azure PaaS resources via Bicep...[/bold]")

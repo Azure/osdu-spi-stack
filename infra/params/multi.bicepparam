@@ -18,6 +18,7 @@ param memberIdentityName = 'spi-stack-dev1-member'
 param noAccessIdentityName = 'spi-stack-dev1-noaccess'
 param clusterName = 'spi-stack-dev1'
 param keyVaultName = 'osdudev1'
+param secretVaultName = 'osdusv-dev1'
 param acrName = 'osdudev1'
 
 // The object ID of the principal running the deployment.

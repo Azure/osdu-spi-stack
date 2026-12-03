@@ -29,6 +29,10 @@ param clusterName string
 @description('Existing Key Vault whose secrets the workload identity reads.')
 param keyVaultName string
 
+@description('Name of the existing Key Vault the secret service writes to.')
+#disable-next-line secure-secrets-in-params
+param secretVaultName string
+
 @description('Existing container registry from which workloads pull images.')
 param acrName string
 
@@ -55,6 +59,10 @@ var roleIds = {
 // main.bicep orders this module after the modules that create these resources.
 resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' existing = {
   name: keyVaultName
+}
+
+resource secretVault 'Microsoft.KeyVault/vaults@2023-07-01' existing = {
+  name: secretVaultName
 }
 
 resource acr 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = {
@@ -89,6 +97,16 @@ resource keyVaultSecretsUserAssignment 'Microsoft.Authorization/roleAssignments@
 
 // The deployer writes the bootstrap secrets that depend on in-cluster passwords
 // (redis-*, {partition}-elastic-*) after this template runs.
+resource secretVaultSecretsOfficerAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: secretVault
+  name: guid(secretVault.id, principalId, roleIds.keyVaultSecretsOfficer)
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roleIds.keyVaultSecretsOfficer)
+    principalId: principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
 resource deployerKeyVaultSecretsOfficerAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(deployerPrincipalId)) {
   scope: keyVault
   name: guid(keyVault.id, deployerPrincipalId, roleIds.keyVaultSecretsOfficer)
