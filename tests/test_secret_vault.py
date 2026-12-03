@@ -37,9 +37,9 @@ def test_no_vault_enables_purge_protection():
 
 def test_the_workload_identity_is_secrets_officer_on_the_secret_vault_only():
     rbac = (INFRA / "modules" / "rbac.bicep").read_text()
-    grant = re.search(
-        r"resource secretVaultSecretsOfficerAssignment .*?\n}\n", rbac, re.DOTALL
-    ).group(0)
+    match = re.search(r"resource secretVaultSecretsOfficerAssignment .*?\n}\n", rbac, re.DOTALL)
+    assert match is not None
+    grant = match.group(0)
     assert "scope: secretVault\n" in grant
     assert "roleIds.keyVaultSecretsOfficer" in grant
     assert "principalId: principalId\n" in grant
@@ -47,11 +47,13 @@ def test_the_workload_identity_is_secrets_officer_on_the_secret_vault_only():
 
 def test_the_secret_service_finds_its_vault_in_the_configuration_vault():
     main = (INFRA / "main.bicep").read_text()
-    secret = re.search(
+    match = re.search(
         r"resource \w+ 'Microsoft.KeyVault/vaults/secrets@[^']+' = \{\n  name: 'secret-service-keyvault-uri'.*?\n}\n",
         main,
         re.DOTALL,
-    ).group(0)
+    )
+    assert match is not None
+    secret = match.group(0)
     assert "parent: keyVault\n" in secret
     assert "secretVaultModule.outputs.uri" in secret
 
