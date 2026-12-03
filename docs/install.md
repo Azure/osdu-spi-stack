@@ -55,7 +55,7 @@ Copy the wheel URL for another version from its
 
 - **Contributor**, to create the resource group and every resource in it.
 - **Role Based Access Control Administrator** with a condition that allows
-  creating and deleting assignments only for the twelve roles the stack uses.
+  creating and deleting assignments only for the thirteen roles the stack uses.
   Contributor cannot create role assignments, and `spi up` assigns these roles
   to the identities it creates and to the deployer.
 
@@ -99,6 +99,7 @@ The condition lists these role definitions:
 | Azure Kubernetes Service Cluster User Role | `4abbcc35-e782-43d8-92c5-2d3f1bd2253f` |
 | Key Vault Secrets Officer | `b86a8fe4-44ce-4948-aee5-eccb2c155cd7` |
 | Key Vault Secrets User | `4633458b-17de-408a-b874-0445c86b69e6` |
+| Key Vault Crypto User | `12338af0-0e69-4776-bea7-57ae8d297424` |
 | Storage Blob Data Contributor | `ba92f5b4-2d11-453d-a403-e96b0029c9fe` |
 | Storage Table Data Contributor | `0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3` |
 | Azure Service Bus Data Sender | `69a216fc-b8fb-44d8-bc22-1f3c2cd27a39` |

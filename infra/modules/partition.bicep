@@ -28,6 +28,8 @@ param keyVaultName string = ''
 @description('Principal ID of the OSDU workload identity granted Cosmos SQL data-plane access.')
 param principalId string
 
+var keyVaultCryptoUserRoleId = '12338af0-0e69-4776-bea7-57ae8d297424'
+
 var osduDbContainers = [
   { name: 'Authority', partitionKey: '/id' }
   { name: 'EntityType', partitionKey: '/id' }
@@ -290,6 +292,39 @@ resource storageAccountBlobEndpointSecret 'Microsoft.KeyVault/vaults/secrets@202
   parent: keyVault
   properties: {
     value: storageAccount.properties.primaryEndpoints.blob
+  }
+}
+
+// Register encrypts subscriber secrets with this key; ARM creates it once and never adds a version.
+resource encryptionKey 'Microsoft.KeyVault/vaults/keys@2023-07-01' = if (!empty(keyVaultName)) {
+  name: '${partition}-encryption-key'
+  parent: keyVault
+  properties: {
+    kty: 'RSA'
+    keySize: 2048
+    keyOps: [
+      'encrypt'
+      'decrypt'
+    ]
+  }
+}
+
+resource encryptionKeyIdentifierSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = if (!empty(keyVaultName)) {
+  name: '${partition}-encryption-key-identifier'
+  parent: keyVault
+  properties: {
+    #disable-next-line BCP318
+    value: encryptionKey.properties.keyUriWithVersion
+  }
+}
+
+resource encryptionKeyCryptoUserAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(keyVaultName)) {
+  scope: encryptionKey
+  name: guid(keyVault.id, partition, principalId, keyVaultCryptoUserRoleId)
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', keyVaultCryptoUserRoleId)
+    principalId: principalId
+    principalType: 'ServicePrincipal'
   }
 }
 
