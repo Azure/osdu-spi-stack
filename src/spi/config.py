@@ -118,8 +118,9 @@ class Config(BaseModel):
         # Key Vault allows 24 alphanumeric characters, ACR 50.
         safe_env = env.replace("-", "").replace("_", "")
         keyvault_name = with_suffix(f"osdu{safe_env}", name_suffix, 24) if env else "osduspistack"
+        # The hyphen keeps secret vault names out of the configuration vaults' namespace.
         secret_vault_name = (
-            with_suffix(f"osdusv{safe_env}", name_suffix, 24) if env else "osduspisecret"
+            with_suffix(f"osdusv-{safe_env}", name_suffix, 24) if env else "osdusv-spistack"
         )
         acr_name = with_suffix(f"osdu{safe_env}", name_suffix, 50) if env else "osduspistack"
         identity_name = f"{cluster_name}-osdu-identity"

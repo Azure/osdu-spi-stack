@@ -642,14 +642,21 @@ def _ensure_istio_cni_chaining(config: Config):
     display_result("Istio CNI chaining enabled")
 
 
-def _is_soft_deleted_keyvault(name: str) -> bool:
+def _soft_deleted_keyvault(name: str) -> Optional[Dict[str, Any]]:
     result = run_command(
         ["az", "keyvault", "list-deleted", "--query", f"[?name=='{name}']", "--output", "json"],
         description=f"Check for soft-deleted Key Vault: {name}",
         check=False,
         display=False,
     )
-    return bool(json.loads(result.stdout or "[]"))
+    deleted = json.loads(result.stdout or "[]")
+    return deleted[0] if deleted else None
+
+
+def _deleted_vault_resource_group(deleted: Dict[str, Any]) -> str:
+    parts = (deleted.get("properties") or {}).get("vaultId", "").split("/")
+    lowered = [p.lower() for p in parts]
+    return parts[lowered.index("resourcegroups") + 1] if "resourcegroups" in lowered else ""
 
 
 def _clear_soft_deleted_keyvaults(config: Config):
@@ -659,7 +666,7 @@ def _clear_soft_deleted_keyvaults(config: Config):
     region". The configuration vault's values are rewritten on every deploy,
     but the secret vault holds what callers stored, which a reset must shed.
     """
-    if _is_soft_deleted_keyvault(config.keyvault_name):
+    if _soft_deleted_keyvault(config.keyvault_name):
         name = config.keyvault_name
         console.print(f"\n[warning]Recovering soft-deleted Key Vault '{name}'...[/warning]")
         run_command(
@@ -677,8 +684,15 @@ def _clear_soft_deleted_keyvaults(config: Config):
             description=f"Recover Key Vault: {name}",
         )
         display_result(f"Key Vault {name} recovered")
-    if _is_soft_deleted_keyvault(config.secret_vault_name):
+    deleted = _soft_deleted_keyvault(config.secret_vault_name)
+    if deleted:
         name = config.secret_vault_name
+        owner = _deleted_vault_resource_group(deleted)
+        if owner.lower() != config.resource_group.lower():
+            raise RuntimeError(
+                f"Soft-deleted Key Vault '{name}' belonged to resource group "
+                f"'{owner or 'unknown'}', not '{config.resource_group}'; refusing to purge it."
+            )
         console.print(f"\n[warning]Purging soft-deleted Key Vault '{name}'...[/warning]")
         run_command(
             ["az", "keyvault", "purge", "--name", name, "--location", config.location],
