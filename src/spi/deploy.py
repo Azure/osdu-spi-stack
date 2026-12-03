@@ -291,7 +291,7 @@ def _ensure_image_lock(
     if refresh_images is not True:
         existing_lock = read_lock(required=False)
         if existing_lock is not None:
-            _backfill_image_lock(existing_lock, sources)
+            backfill_lock_entries(existing_lock, sources)
             return {}
         if refresh_images is False:
             raise RuntimeError(
@@ -312,7 +312,7 @@ def _ensure_image_lock(
     return pins
 
 
-def _backfill_image_lock(lock: dict, sources: dict[str, str] | None) -> None:
+def backfill_lock_entries(lock: dict, sources: dict[str, str] | None) -> None:
     """Resolve and add services a newer stack expects but a preserved lock lacks."""
 
     missing = missing_lock_names(lock)

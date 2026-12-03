@@ -380,6 +380,7 @@ class TestReconcileRefreshesClusterConfig:
             ),
             patch("spi.cli.create_istio_revision_configmap") as configmap,
             patch("spi.cli.refresh_spi_init_values") as init_values,
+            patch("spi.cli.read_lock", return_value=None),
             # Reads the live lock through pins.run_process, which the
             # spi.cli.run_command patch above does not intercept; without
             # this the default reconcile path shells out to real kubectl.
@@ -397,6 +398,37 @@ class TestReconcileRefreshesClusterConfig:
     def test_resume_writes_configmap(self):
         self._invoke("--resume").assert_called_once_with()
         self.init_values.assert_called_once_with()
+
+    @pytest.mark.parametrize("args", [(), ("--resume",)])
+    def test_lock_gains_missing_services_before_the_source_moves(self, args):
+        lock = {"data": {}}
+        events = []
+
+        def _run_command(cmd_list, **kwargs):
+            events.append(cmd_list[:2])
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with (
+            patch("spi.cli.verify_spi_cluster", return_value="spi-test"),
+            patch("spi.cli.get_suspend_status", return_value=False),
+            patch("spi.cli.run_command", side_effect=_run_command),
+            patch("spi.cli.create_istio_revision_configmap"),
+            patch("spi.cli.refresh_spi_init_values"),
+            patch("spi.cli.read_lock", return_value=lock),
+            patch(
+                "spi.cli.trusted_canonical_sources", return_value={"partition": "Acme/partition"}
+            ),
+            patch(
+                "spi.deploy.backfill_lock_entries",
+                side_effect=lambda got, sources: events.append(("backfill", got, sources)),
+            ),
+            patch("spi.status.resettable_helmreleases", return_value=[]),
+        ):
+            result = CliRunner().invoke(cli.app, ["reconcile", *args])
+
+        assert result.exit_code == 0, result.output
+        assert events[0] == ("backfill", lock, {"partition": "Acme/partition"})
+        assert events[1][:1] == ["kubectl"]
 
     def test_suspend_leaves_configmap_alone(self):
         self._invoke("--suspend").assert_not_called()
@@ -610,6 +642,7 @@ class TestReconcileRefreshesClusterConfig:
             patch("spi.cli.get_suspend_status", return_value=False),
             patch("spi.cli.create_istio_revision_configmap"),
             patch("spi.cli.refresh_spi_init_values"),
+            patch("spi.cli.read_lock", return_value=None),
             patch("spi.cli.run_command", side_effect=_run_command),
             patch("spi.status.resettable_helmreleases", return_value=[]),
         ):
@@ -638,6 +671,7 @@ class TestReconcileResetsStalledHelmReleases:
             patch("spi.cli.get_suspend_status", return_value=False),
             patch("spi.cli.create_istio_revision_configmap"),
             patch("spi.cli.refresh_spi_init_values"),
+            patch("spi.cli.read_lock", return_value=None),
             patch("spi.cli.run_command", side_effect=_run_command),
             patch("spi.status.resettable_helmreleases", return_value=stalled),
         ):
@@ -683,6 +717,7 @@ class TestReconcileResetsStalledHelmReleases:
             patch("spi.cli.get_suspend_status", return_value=False),
             patch("spi.cli.create_istio_revision_configmap"),
             patch("spi.cli.refresh_spi_init_values"),
+            patch("spi.cli.read_lock", return_value=None),
             patch("spi.cli.run_command", return_value=SimpleNamespace(returncode=0, stdout="")),
             patch(
                 "spi.status.resettable_helmreleases",
@@ -711,6 +746,7 @@ class TestReconcileResetsStalledHelmReleases:
             patch("spi.cli.get_suspend_status", return_value=False),
             patch("spi.cli.create_istio_revision_configmap"),
             patch("spi.cli.refresh_spi_init_values"),
+            patch("spi.cli.read_lock", return_value=None),
             patch("spi.cli.run_command", side_effect=_run_command),
             patch("spi.status.resettable_helmreleases", return_value=[("osdu-flux", "partition")]),
         ):
