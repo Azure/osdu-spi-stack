@@ -1063,6 +1063,46 @@ class TestApplyImageLock:
         assert set(saved) == {"storage", "_concurrent"}
 
 
+class TestBackfillImageLock:
+    def _image(self, name):
+        return ResolvedImage(name, f"repo/{name}-main", "e" * 40, "now", "sha256:new")
+
+    def test_adds_the_missing_service_and_leaves_the_rest_alone(self, monkeypatch):
+        names = [name for name in image_lock_names() if name != "dataset"]
+        data = {
+            **_canonical_data(*names),
+            "IMAGE_RESOLVED_AT": "then",
+            "IMAGE_COUNT": str(len(names)),
+            "STORAGE_DO_NOT_DISRUPT": "true",
+        }
+        lock = _lock(data=dict(data), pins_annotation=encode_pins({"storage": _image_pin()}))
+        calls = _wire_lock(monkeypatch, lock)
+
+        added = pins.backfill_image_lock({"dataset": self._image("dataset")})
+
+        assert added == ["dataset"]
+        written, saved = calls["patch"]
+        assert {key: written[key] for key in data if key != "IMAGE_COUNT"} == {
+            key: value for key, value in data.items() if key != "IMAGE_COUNT"
+        }
+        assert written["IMAGE_COUNT"] == str(len(image_lock_names()))
+        assert written["DATASET_IMAGE_REPOSITORY"] == "repo/dataset-main"
+        assert written["DATASET_IMAGE_DIGEST"] == "sha256:new"
+        assert written["DATASET_DO_NOT_DISRUPT"] == "false"
+        assert set(saved) == {"storage"}
+        assert pins.decode_trusted_repos(calls["box"][0]) == _TRUSTED
+
+    def test_an_entry_already_present_on_the_fresh_read_is_kept(self, monkeypatch):
+        data = _canonical_data(*image_lock_names())
+        calls = _wire_lock(monkeypatch, _lock(data=dict(data)))
+
+        added = pins.backfill_image_lock({"dataset": self._image("dataset")})
+
+        assert added == []
+        written, _ = calls["patch"]
+        assert written["DATASET_IMAGE_REPOSITORY"] == "repo/dataset-master"
+
+
 class TestLockMutationConflicts:
     """Bounded resourceVersion compare-and-retry under concurrent writers."""
 
