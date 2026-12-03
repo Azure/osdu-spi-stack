@@ -1,0 +1,55 @@
+"""Register's subscriber secret is seeded per environment and handed to register as a Secret."""
+
+from pathlib import Path
+from unittest.mock import patch
+
+import yaml
+
+from spi import secrets
+
+SERVICES = Path(__file__).resolve().parent.parent / "software" / "stacks" / "osdu" / "services"
+UPSTREAM_DEFAULT = "395f1b05e95171d7c0dde0b19fd6cf"
+
+
+def _applied(seed):
+    applied = {}
+    with patch.object(
+        secrets, "_kubectl_apply_secret", lambda ns, name, lit: applied.update({(ns, name): lit})
+    ):
+        secrets._create_osdu_secrets(seed)
+    return applied
+
+
+def test_a_new_seed_generates_a_subscriber_secret():
+    with (
+        patch.object(secrets, "_get_seed", return_value=None),
+        patch.object(secrets, "_create_seed"),
+    ):
+        seed = secrets.get_or_create_seed()
+    assert len(seed["register_subscriber_secret"]) == 24
+    assert seed["register_subscriber_secret"] != UPSTREAM_DEFAULT
+
+
+def test_an_existing_seed_without_the_key_gains_one_and_keeps_the_rest():
+    existing = {k: f"kept-{k}" for k in secrets.SEED_KEYS if k != "register_subscriber_secret"}
+    with (
+        patch.object(secrets, "_get_seed", return_value=existing),
+        patch.object(secrets, "_create_seed") as create,
+    ):
+        seed = secrets.get_or_create_seed()
+    assert seed["register_subscriber_secret"]
+    assert all(seed[k] == v for k, v in existing.items())
+    create.assert_called_once()
+
+
+def test_register_reads_the_seeded_value():
+    seed = {k: f"seed-{k}" for k in secrets.SEED_KEYS}
+    applied = _applied(seed)
+    assert applied[("osdu", "register-subscriber-secret")] == {
+        "SUBSCRIBER_SECRET": "seed-register_subscriber_secret"
+    }
+
+    release = yaml.safe_load((SERVICES / "register.yaml").read_text())
+    env = {e["name"]: e for e in release["spec"]["values"]["env"]}
+    ref = env["SUBSCRIBER_SECRET"]["valueFrom"]["secretKeyRef"]
+    assert ref == {"name": "register-subscriber-secret", "key": "SUBSCRIBER_SECRET"}

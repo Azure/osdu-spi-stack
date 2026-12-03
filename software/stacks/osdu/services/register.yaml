@@ -1,0 +1,85 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: register
+  namespace: osdu-flux
+spec:
+  targetNamespace: osdu
+  dependsOn:
+    - name: entitlements
+  interval: 30m
+  install:
+    timeout: 15m
+    remediation:
+      retries: 3
+  upgrade:
+    timeout: 15m
+    remediation:
+      retries: 3
+  chart:
+    spec:
+      chart: ./software/charts/osdu-spi-service
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: osdu-spi-stack-system
+  values:
+    replicaCount: ${REGISTER_REPLICAS:=1}
+    resources:
+      requests:
+        cpu: "${REGISTER_CPU_REQUEST:=300m}"
+        memory: "${REGISTER_MEMORY_REQUEST:=896Mi}"
+      limits:
+        cpu: "${REGISTER_CPU_LIMIT:=1}"
+        memory: "${REGISTER_MEMORY_LIMIT:=1536Mi}"
+    image:
+      repository: ${REGISTER_IMAGE_REPOSITORY}
+      tag: "${REGISTER_IMAGE_TAG}"
+      digest: "${REGISTER_IMAGE_DIGEST}"
+    karpenter:
+      doNotDisrupt: "${REGISTER_DO_NOT_DISRUPT:=false}"
+    nodeSelector:
+      spi-pool: osdu
+    tolerations:
+      - key: workload
+        operator: Equal
+        value: "osdu"
+        effect: NoSchedule
+      - key: kubernetes.azure.com/scalesetpriority
+        operator: Equal
+        value: "spot"
+        effect: NoSchedule
+    istioProxyPin:
+      enabled: true
+    env:
+      - name: SPRING_APPLICATION_NAME
+        value: register
+      - name: LOG_PREFIX
+        value: register
+      - name: SERVER_SERVLET_CONTEXTPATH
+        value: /api/register/v1/
+      - name: ACCEPT_HTTP
+        value: "true"
+      - name: AZURE_ISTIOAUTH_ENABLED
+        value: "true"
+      - name: AZURE_PAAS_WORKLOADIDENTITY_ISENABLED
+        value: "true"
+      - name: SERVICE_DOMAIN_NAME
+        value: dataservices.energy
+      - name: ENTITLEMENTS_API
+        value: http://entitlements/api/entitlements/v2
+      - name: ENTITLEMENTS_API_KEY
+        value: OBSOLETE
+      - name: PARTITION_SERVICE_ENDPOINT
+        value: http://partition/api/partition/v1
+      - name: RECORDS_CHANGE_PUBSUB_ENDPOINT
+        value: http://notification/api/notification/v1/push-handlers/records-changed
+      - name: AZURE_SERVICEBUS_ENABLED
+        value: "true"
+      - name: AZURE_EVENTGRID_ENABLED
+        value: "false"
+      - name: SUBSCRIBER_SECRET
+        valueFrom:
+          secretKeyRef:
+            name: register-subscriber-secret
+            key: SUBSCRIBER_SECRET

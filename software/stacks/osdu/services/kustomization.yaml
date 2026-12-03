@@ -12,4 +12,5 @@ resources:
   - file.yaml
   - dataset.yaml
   - secret.yaml
+  - register.yaml
   - workflow.yaml

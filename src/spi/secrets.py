@@ -41,6 +41,7 @@ SEED_KEYS = [
     "airflow_api_secret_key",
     "airflow_jwt_secret",
     "airflow_fernet_key",
+    "register_subscriber_secret",
 ]
 
 
@@ -194,6 +195,12 @@ def _create_osdu_secrets(s: dict):
             "username": "osdu-workflow",
             "password": s["airflow_workflow_password"],
         },
+    )
+    # Register's test listener verifies push signatures with it; the acceptance suite needs the same value.
+    _kubectl_apply_secret(
+        "osdu",
+        "register-subscriber-secret",
+        {"SUBSCRIBER_SECRET": s["register_subscriber_secret"]},
     )
     for svc in ["indexer", "search"]:
         _kubectl_apply_secret(

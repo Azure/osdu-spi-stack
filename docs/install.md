@@ -55,7 +55,7 @@ Copy the wheel URL for another version from its
 
 - **Contributor**, to create the resource group and every resource in it.
 - **Role Based Access Control Administrator** with a condition that allows
-  creating and deleting assignments only for the eleven roles the stack uses.
+  creating and deleting assignments only for the twelve roles the stack uses.
   Contributor cannot create role assignments, and `spi up` assigns these roles
   to the identities it creates and to the deployer.
 
@@ -103,6 +103,7 @@ The condition lists these role definitions:
 | Storage Table Data Contributor | `0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3` |
 | Azure Service Bus Data Sender | `69a216fc-b8fb-44d8-bc22-1f3c2cd27a39` |
 | Azure Service Bus Data Receiver | `4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0` |
+| Azure Service Bus Data Owner | `090c5cfd-751d-490a-894a-3ce6f1109419` |
 | AcrPull | `7f951dda-4ed3-4680-a7ca-43fe172d538d` |
 | DNS Zone Contributor | `befefa01-2a29-4197-83a8-272ff33ce314` |
 
