@@ -10,4 +10,5 @@ resources:
   - indexer.yaml
   - indexer-queue.yaml
   - file.yaml
+  - dataset.yaml
   - workflow.yaml

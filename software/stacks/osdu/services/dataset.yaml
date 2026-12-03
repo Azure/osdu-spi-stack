@@ -1,0 +1,81 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: dataset
+  namespace: osdu-flux
+spec:
+  targetNamespace: osdu
+  dependsOn:
+    - name: file
+  interval: 30m
+  install:
+    timeout: 15m
+    remediation:
+      retries: 3
+  upgrade:
+    timeout: 15m
+    remediation:
+      retries: 3
+  chart:
+    spec:
+      chart: ./software/charts/osdu-spi-service
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: osdu-spi-stack-system
+  values:
+    replicaCount: ${DATASET_REPLICAS:=1}
+    resources:
+      requests:
+        cpu: "${DATASET_CPU_REQUEST:=300m}"
+        memory: "${DATASET_MEMORY_REQUEST:=896Mi}"
+      limits:
+        cpu: "${DATASET_CPU_LIMIT:=1}"
+        memory: "${DATASET_MEMORY_LIMIT:=1536Mi}"
+    image:
+      repository: ${DATASET_IMAGE_REPOSITORY}
+      tag: "${DATASET_IMAGE_TAG}"
+      digest: "${DATASET_IMAGE_DIGEST}"
+    karpenter:
+      doNotDisrupt: "${DATASET_DO_NOT_DISRUPT:=false}"
+    nodeSelector:
+      spi-pool: osdu
+    tolerations:
+      - key: workload
+        operator: Equal
+        value: "osdu"
+        effect: NoSchedule
+      - key: kubernetes.azure.com/scalesetpriority
+        operator: Equal
+        value: "spot"
+        effect: NoSchedule
+    istioProxyPin:
+      enabled: true
+    env:
+      - name: SPRING_APPLICATION_NAME
+        value: dataset
+      - name: SERVER_SERVLET_CONTEXTPATH
+        value: /api/dataset/v1/
+      - name: ACCEPT_HTTP
+        value: "true"
+      - name: AZURE_ISTIOAUTH_ENABLED
+        value: "true"
+      - name: AZURE_PAAS_WORKLOADIDENTITY_ISENABLED
+        value: "true"
+      - name: ENTITLEMENTS_SERVICE_ENDPOINT
+        value: http://entitlements/api/entitlements/v2
+      - name: STORAGE_SERVICE_ENDPOINT
+        value: http://storage/api/storage/v2
+      - name: SCHEMA_SERVICE_ENDPOINT
+        value: http://schema/api/schema-service/v1
+      - name: PARTITION_SERVICE_ENDPOINT
+        value: http://partition/api/partition/v1
+      - name: FILE_SERVICE_ENDPOINT
+        value: http://file/api/file/v2/files
+      - name: FILE_COLLECTION_SERVICE_ENDPOINT
+        value: http://file/api/file/v2/file-collections
+      # The stack runs no external-dataset service; this name resolves to nothing.
+      - name: EXTERNAL_DATASET_SERVICE_ENDPOINT
+        value: http://eds-dms/api/eds/v1
+      - name: AZURE_AD_APP_RESOURCE_ID
+        value: $(AAD_CLIENT_ID)
