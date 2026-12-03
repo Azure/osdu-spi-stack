@@ -86,8 +86,9 @@ spec:
       {{- if or .Values.elasticTls .Values.redisTls .Values.initContainers }}
       initContainers:
         {{- if or .Values.elasticTls .Values.redisTls }}
+        {{- /* Same reference as the services-reference catalog init containers, so the layers are already on the nodes. */}}
         - name: import-ca-certs
-          image: eclipse-temurin:17-jre-alpine
+          image: mcr.microsoft.com/openjdk/jdk:25-azurelinux@sha256:23fd23f07f78a7044404a5700cdfd85d7e07700faf59d6ef4a3f30e57c63a1b2
           command:
             - sh
             - -c
@@ -117,10 +118,10 @@ spec:
           resources:
             requests:
               cpu: 100m
-              memory: 64Mi
+              memory: 128Mi
             limits:
               cpu: 100m
-              memory: 128Mi
+              memory: 256Mi
           securityContext:
             allowPrivilegeEscalation: false
             runAsNonRoot: true
