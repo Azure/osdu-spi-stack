@@ -31,8 +31,8 @@ Existing complete seeds are reused. Passwords are random, not derived from the
 environment name.
 Airflow's Fernet key has a separate generator: URL-safe base64 encoding of
 32 random bytes, not the alphanumeric password format. Register's subscriber
-secret is 16 random bytes as hex, because register signs push challenges with a
-hex-decoded key.
+secret is 15 random bytes as hex (30 characters): register accepts 8 to 30
+characters and signs push challenges with the key hex-decoded.
 
 `ensure_secrets()` then applies these copies:
 

@@ -27,7 +27,7 @@ def test_a_new_seed_generates_a_subscriber_secret():
     ):
         seed = secrets.get_or_create_seed()
     value = seed["register_subscriber_secret"]
-    assert len(value) == 32
+    assert len(value) == 30
     bytes.fromhex(value)
     assert value != UPSTREAM_DEFAULT
 
