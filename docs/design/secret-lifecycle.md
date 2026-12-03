@@ -30,7 +30,9 @@ is missing, it generates a password for that field and persists the result.
 Existing complete seeds are reused. Passwords are random, not derived from the
 environment name.
 Airflow's Fernet key has a separate generator: URL-safe base64 encoding of
-32 random bytes, not the alphanumeric password format.
+32 random bytes, not the alphanumeric password format. Register's subscriber
+secret is 16 random bytes as hex, because register signs push challenges with a
+hex-decoded key.
 
 `ensure_secrets()` then applies these copies:
 

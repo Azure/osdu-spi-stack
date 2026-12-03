@@ -110,6 +110,9 @@ def get_or_create_seed() -> dict:
         if k not in seed:
             if k == "airflow_fernet_key":
                 seed[k] = _generate_fernet_key()
+            elif k == "register_subscriber_secret":
+                # core-common's SignatureService parses the HMAC key as hex.
+                seed[k] = secrets.token_hex(16)
             else:
                 seed[k] = _generate_password()
 

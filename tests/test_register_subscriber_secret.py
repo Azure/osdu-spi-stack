@@ -26,8 +26,10 @@ def test_a_new_seed_generates_a_subscriber_secret():
         patch.object(secrets, "_create_seed"),
     ):
         seed = secrets.get_or_create_seed()
-    assert len(seed["register_subscriber_secret"]) == 24
-    assert seed["register_subscriber_secret"] != UPSTREAM_DEFAULT
+    value = seed["register_subscriber_secret"]
+    assert len(value) == 32
+    bytes.fromhex(value)
+    assert value != UPSTREAM_DEFAULT
 
 
 def test_an_existing_seed_without_the_key_gains_one_and_keeps_the_rest():
