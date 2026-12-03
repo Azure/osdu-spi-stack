@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from spi.azure_infra import _build_bicep_params, _recover_soft_deleted_keyvault
+from spi.azure_infra import _build_bicep_params, _clear_soft_deleted_keyvaults
 from spi.config import Config
 
 INFRA = Path(__file__).resolve().parent.parent / "infra"
@@ -22,6 +22,14 @@ def test_the_longest_environment_keeps_the_whole_secret_vault_name():
     # The partition storage name already caps env at eight characters.
     config = Config.from_env("abcdefgh", name_suffix="a1b2c")
     assert config.secret_vault_name == "osdusvabcdefgha1b2c"
+
+
+def test_a_long_environment_keeps_the_suffix_that_makes_the_secret_vault_unique():
+    names = {
+        Config.from_env("abcdefghijklmn", name_suffix=s, data_partitions=["a"]).secret_vault_name
+        for s in ("a1b2c", "a1b2d")
+    }
+    assert names == {"osdusvabcdefghijklma1b2c", "osdusvabcdefghijklma1b2d"}
 
 
 def test_bicep_receives_the_secret_vault_name():
@@ -58,18 +66,23 @@ def test_the_secret_service_finds_its_vault_in_the_configuration_vault():
     assert "secretVaultModule.outputs.uri" in secret
 
 
-def test_a_soft_deleted_secret_vault_is_recovered():
+def test_a_reset_recovers_the_configuration_vault_and_purges_the_secret_vault():
     config = Config.from_env("dev1", name_suffix="a1b2c")
+    deleted = {config.keyvault_name, config.secret_vault_name}
     calls = []
 
     def fake_run(cmd, **_):
         calls.append(cmd)
-        if cmd[:3] == ["az", "keyvault", "list-deleted"] and config.secret_vault_name in cmd[4]:
-            return SimpleNamespace(stdout=json.dumps([{"name": config.secret_vault_name}]))
+        if cmd[:3] == ["az", "keyvault", "list-deleted"]:
+            hits = [{"name": n} for n in deleted if f"'{n}'" in cmd[4]]
+            return SimpleNamespace(stdout=json.dumps(hits))
         return SimpleNamespace(stdout="[]")
 
     with patch("spi.azure_infra.run_command", side_effect=fake_run):
-        _recover_soft_deleted_keyvault(config)
+        _clear_soft_deleted_keyvaults(config)
 
-    recovered = [c[c.index("--name") + 1] for c in calls if c[:3] == ["az", "keyvault", "recover"]]
-    assert recovered == [config.secret_vault_name]
+    def acted(verb):
+        return [c[c.index("--name") + 1] for c in calls if c[:3] == ["az", "keyvault", verb]]
+
+    assert acted("recover") == [config.keyvault_name]
+    assert acted("purge") == [config.secret_vault_name]

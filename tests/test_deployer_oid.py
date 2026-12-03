@@ -279,7 +279,7 @@ def _provision(aks_outputs: dict) -> dict:
         patch("spi.azure_infra._resolve_system_pool_zones", return_value=None),
         patch("spi.azure_infra.create_resource_group"),
         patch("spi.azure_infra.create_aks_automatic", return_value=aks_outputs),
-        patch("spi.azure_infra._recover_soft_deleted_keyvault"),
+        patch("spi.azure_infra._clear_soft_deleted_keyvaults"),
         patch("spi.azure_infra.run_bicep_deployment", return_value={}) as deploy,
     ):
         provision_azure_infra(Config(env="test"), account=account, deployer_principal=(OID, "User"))

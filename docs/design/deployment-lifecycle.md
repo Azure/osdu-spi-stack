@@ -30,7 +30,7 @@ resolves only when no lock exists. `minimal` and `bare` skip image resolution. T
 | Subscription preflight | Resolve the system pool SKU's usable zones and ephemeral-disk capability | Invalid or restricted zone sets rejected before resource-group creation |
 | Resource group | Verify Azure login, create or reuse the group, persist the naming suffix | Stable resource names for retries |
 | AKS | Deploy `infra/aks.bicep`, obtain kubeconfig, enable Istio CNI chaining, grant the deployer cluster access | An accessible cluster and OIDC issuer |
-| Azure PaaS | Recover the stack's soft-deleted Key Vaults if needed, then deploy `infra/main.bicep` | Data services, identities, role assignments, Azure-derived Key Vault values |
+| Azure PaaS | Recover a soft-deleted configuration Key Vault and purge a soft-deleted secret service vault, then deploy `infra/main.bicep` | Data services, identities, role assignments, Azure-derived Key Vault values |
 | Kubernetes bootstrap | Create namespaces, seed Secrets, StorageClasses, Gateway API CRDs, ServiceAccounts, ConfigMaps including `spi-cluster-config`, the trusted-repository projection (`core` only), and Istio policies | Inputs in `osdu-flux`, `platform`, and `osdu` |
 | Flux activation | Deploy `infra/flux.bicep` with the repository, branch or tag, profile, and ingress paths | Source fetching and workload reconciliation begin |
 | Runtime Key Vault values | Write middleware passwords from the seed and derived endpoints | Service configuration available in Key Vault |
@@ -168,8 +168,10 @@ continue from a partial inventory.
 
 Retaining identities preserves client IDs and external grants. The naming suffix
 also survives, so the next `spi up` reuses resource names and recovers the
-matching soft-deleted Key Vaults. Kubernetes seed Secrets are lost with the
-cluster; a rebuild generates new middleware passwords.
+soft-deleted configuration Key Vault. The secret service's vault is purged
+instead, so secrets callers stored do not outlive the environment. Kubernetes
+seed Secrets are lost with the cluster; a rebuild generates new middleware
+passwords.
 
 To delete the resource group and its identities as well:
 

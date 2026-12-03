@@ -37,6 +37,17 @@ RG_SUFFIX_TAG = "spi-name-suffix"
 RG_DECLARATION_TAG = "spi-environment-declaration"
 
 
+def with_suffix(base: str, suffix: str, limit: int) -> str:
+    """Append the per-subscription suffix and truncate to the Azure limit.
+
+    The base is truncated first so a long env name cannot clip the suffix
+    off and reintroduce global-name collisions.
+    """
+    if not suffix:
+        return base[:limit]
+    return f"{base[: max(0, limit - len(suffix))]}{suffix}"
+
+
 def generate_name_suffix() -> str:
     """Mint a fresh random suffix for a new deployment."""
     return secrets.token_hex(3)[:_NAME_SUFFIX_LEN]
@@ -106,9 +117,11 @@ class Config(BaseModel):
 
         # Key Vault allows 24 alphanumeric characters, ACR 50.
         safe_env = env.replace("-", "").replace("_", "")
-        keyvault_name = f"osdu{safe_env}{name_suffix}"[:24] if env else "osduspistack"
-        secret_vault_name = f"osdusv{safe_env}{name_suffix}"[:24] if env else "osduspisecret"
-        acr_name = f"osdu{safe_env}{name_suffix}"[:50] if env else "osduspistack"
+        keyvault_name = with_suffix(f"osdu{safe_env}", name_suffix, 24) if env else "osduspistack"
+        secret_vault_name = (
+            with_suffix(f"osdusv{safe_env}", name_suffix, 24) if env else "osduspisecret"
+        )
+        acr_name = with_suffix(f"osdu{safe_env}", name_suffix, 50) if env else "osduspistack"
         identity_name = f"{cluster_name}-osdu-identity"
         deploy_identity_name = f"{cluster_name}-deployer"
         member_identity_name = f"{cluster_name}-member"
