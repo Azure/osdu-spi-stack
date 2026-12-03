@@ -13,7 +13,7 @@ ADR-004 (a local Helm chart per service) and ADR-009 (Flux for in-cluster reconc
 
 ## Decision
 
-Resolve OSDU images into a single `osdu-image-lock` ConfigMap in `osdu-flux`, and have each service and schema-load Kustomization consume that ConfigMap via Flux `postBuild.substituteFrom`. The image lock is generated, not committed. A first `spi up` resolves the set; a re-run against a cluster that holds a lock preserves it, pins included, and only an explicit `--refresh-images` (on `up` or `reconcile`) moves the canonical entries. Pins move one service's deployed image through their own recorded flow.
+Resolve OSDU images into a single `osdu-image-lock` ConfigMap in `osdu-flux`, and have each service and schema-load Kustomization consume that ConfigMap via Flux `postBuild.substituteFrom`. The image lock is generated, not committed. A first `spi up` resolves the set; a re-run against a cluster that holds a lock preserves it, pins included, and only an explicit `--refresh-images` (on `up` or `reconcile`) moves the canonical entries. A service the lock has no entry for, one a newer stack added to `IMAGE_REGISTRY`, is resolved and added by `spi up` and `spi reconcile` without that flag; existing entries, pins, and `IMAGE_RESOLVED_AT` stay as they are. Schema and schema-load resolve only as a pair, so a lock holding one without the other is refused until `--refresh-images`. Pins move one service's deployed image through their own recorded flow.
 
 Shape:
 
@@ -40,8 +40,8 @@ Rejected:
 ## Consequences
 
 - A `spi up` deploys exactly one resolved image set. The set is reproducible from the ConfigMap; `spi info` surfaces the lock's resolution timestamp and per-service tags.
-- Canonical refreshes are deliberate, not ambient. `--refresh-images` is the supported path; nothing else moves the canonical entries (pins move a single service through their own flow), and a re-run `spi up` without it leaves an existing lock as it stands.
-- Adding a new OSDU service to the stack is one entry in `IMAGE_REGISTRY` plus one service YAML that consumes `${SERVICE_IMAGE}`. No template changes.
+- Canonical refreshes are deliberate, not ambient. `--refresh-images` is the supported path; nothing else moves the canonical entries (pins move a single service through their own flow), and a re-run `spi up` or `spi reconcile` without it leaves every existing entry as it stands, adding only services the lock lacks.
+- Adding a new OSDU service to the stack is one entry in `IMAGE_REGISTRY` plus one service YAML that consumes `${SERVICE_IMAGE}`. No template changes, and a standing cluster gains the entry on its next `spi up` or `spi reconcile`.
 - The image lock depends on GHCR being reachable from the CLI host. `spi check` covers tool prerequisites and Azure permissions; registry reachability surfaces as a hard error during K8s bootstrap.
 - Adding a one-shot image to the live lock requires its Kustomization to tolerate immutable resource updates, for example `force: true` on Jobs whose Pod templates include lock substitutions.
 - Validation uses only digest-identified images, and pin state is declared on the cluster in the lock annotation.

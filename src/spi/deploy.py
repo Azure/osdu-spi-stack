@@ -48,6 +48,7 @@ from .images import (
     ImageResolutionError,
     ResolvedImage,
     resolve_image_lock,
+    resolve_images,
 )
 from .ingress import (
     create_ingress_config,
@@ -56,7 +57,14 @@ from .ingress import (
     resolve_post_deploy_inputs,
 )
 from .paths import INFRA_ROOT
-from .pins import ServicePin, apply_image_lock, describe_pin, read_lock
+from .pins import (
+    ServicePin,
+    apply_image_lock,
+    backfill_image_lock,
+    describe_pin,
+    missing_lock_names,
+    read_lock,
+)
 from .secrets import ensure_secrets, get_or_create_seed
 from .shell import kubectl_apply_yaml, run_command, run_process
 from .sizing import apply_sizing, check_storage
@@ -283,6 +291,7 @@ def _ensure_image_lock(
     if refresh_images is not True:
         existing_lock = read_lock(required=False)
         if existing_lock is not None:
+            backfill_lock_entries(existing_lock, sources)
             return {}
         if refresh_images is False:
             raise RuntimeError(
@@ -301,6 +310,29 @@ def _ensure_image_lock(
             + "; release with 'spi service reset <service>'.[/warning]"
         )
     return pins
+
+
+def backfill_lock_entries(lock: dict, sources: dict[str, str] | None) -> None:
+    """Resolve and add services a newer stack expects but a preserved lock lacks."""
+
+    missing = missing_lock_names(lock)
+    if not missing:
+        return
+    console.print(
+        f"\n[bold]Resolving images for services new to the lock: {', '.join(missing)}[/bold]"
+    )
+    try:
+        resolved = resolve_images(names=missing, sources=sources)
+    except ImageResolutionError as exc:
+        console.print(f"[error]Unable to resolve OSDU service images: {exc}[/error]")
+        raise
+    for name, image in resolved.items():
+        console.print(
+            f"  [success]{name}[/success] -> {image.repository.split('/')[-1]}:{image.tag[:12]}"
+        )
+    added = backfill_image_lock(resolved)
+    if added:
+        display_result(f"osdu-image-lock ConfigMap extended with {', '.join(added)}")
 
 
 def _write_keyvault_bootstrap_secrets(

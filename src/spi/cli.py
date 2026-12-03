@@ -2287,6 +2287,20 @@ def reconcile(
     create_istio_revision_configmap()
     refresh_spi_init_values()
 
+    # A branch-tracking cluster takes new services here; a refresh rewrites the whole lock below.
+    if not refresh_images:
+        from .deploy import backfill_lock_entries
+
+        try:
+            lock = read_lock(required=False)
+            if lock is not None:
+                backfill_lock_entries(lock, trusted_canonical_sources(lock))
+        except ImageResolutionError:
+            raise typer.Exit(code=1)
+        except PinError as exc:
+            console.print(f"[error]Unable to add missing services to the image lock: {exc}[/error]")
+            raise typer.Exit(code=1)
+
     if resume:
         console.print("\n[bold]Resuming GitRepository...[/bold]")
         run_command(

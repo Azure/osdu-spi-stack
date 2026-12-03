@@ -66,6 +66,7 @@ from .images import (
     image_lock_key,
     image_lock_names,
     image_ref,
+    lock_entry,
     parse_image_digest_ref,
     render_image_lock_configmap,
     require_ghcr_repository,
@@ -1892,3 +1893,51 @@ def apply_image_lock(
 
     mutate_lock(compute, description, max_attempts=max_attempts)
     return active_pins
+
+
+def missing_lock_names(lock: dict) -> list[str]:
+    """Services the stack expects in the image lock that the lock has no entry for.
+
+    Raises PinError when only one of schema and schema-load is missing: the
+    loader must come from the locked schema commit, which a backfill cannot pick.
+    """
+
+    data = lock.get("data") or {}
+    # `<SERVICE>_IMAGE` is the one key every lock carries; older locks lack the rest.
+    missing = [name for name in image_lock_names() if not data.get(f"{image_lock_key(name)}_IMAGE")]
+    if (SCHEMA_SERVICE_NAME in missing) != (SCHEMA_LOAD_SERVICE_NAME in missing):
+        raise PinError(
+            "the image lock records only one of schema and schema-load, which resolve "
+            "as a pair; rerun with --refresh-images"
+        )
+    return missing
+
+
+def backfill_image_lock(
+    resolved: dict[str, ResolvedImage],
+    description: str = "Add missing services to the osdu-image-lock ConfigMap",
+    max_attempts: int = LOCK_MUTATION_MAX_ATTEMPTS,
+) -> list[str]:
+    """Add entries for services the live lock lacks, leaving every existing key as it is.
+
+    Only services still missing from the freshly read lock are written, so a
+    concurrent refresh that already added them wins. Returns the services added.
+    """
+
+    added: list[str] = []
+
+    def compute(lock: dict | None) -> dict:
+        nonlocal added
+        if lock is None:
+            raise PinError(f"{description}: {IMAGE_LOCK_CONFIGMAP} no longer exists")
+        missing = set(missing_lock_names(lock))
+        added = [name for name in resolved if name in missing]
+        data = dict(lock.get("data") or {})
+        for name in added:
+            data.update(lock_entry(name, resolved[name]))
+        data["IMAGE_COUNT"] = str(len(image_lock_names()) - len(missing) + len(added))
+        annotations = dict(((lock.get("metadata") or {}).get("annotations")) or {})
+        return {"data": data, "metadata": {"annotations": annotations}}
+
+    mutate_lock(compute, description, max_attempts=max_attempts)
+    return added

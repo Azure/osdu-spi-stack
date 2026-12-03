@@ -95,6 +95,7 @@ IMAGE_REGISTRY: dict[str, ImageRegistryEntry] = {
     "indexer": ImageRegistryEntry("services/indexer.yaml"),
     "indexer-queue": ImageRegistryEntry("services/indexer-queue.yaml"),
     "file": ImageRegistryEntry("services/file.yaml"),
+    "dataset": ImageRegistryEntry("services/dataset.yaml"),
     "workflow": ImageRegistryEntry("services/workflow.yaml"),
     "crs-conversion": ImageRegistryEntry("services-reference/crs-conversion.yaml"),
     "crs-catalog": ImageRegistryEntry("services-reference/crs-catalog.yaml"),
@@ -632,21 +633,29 @@ def build_lock_data(
         "IMAGE_COUNT": str(len(resolved)),
     }
     for name in image_lock_names():
-        image = resolved[name]
-        key = image_lock_key(name)
-        # A digest pin has no tag; the digest ref avoids a dangling "repository:".
-        data[f"{key}_IMAGE"] = (
-            image.image if image.tag else image_ref(image.repository, image.tag, image.digest)
-        )
-        data[f"{key}_IMAGE_REPOSITORY"] = image.repository
-        data[f"{key}_IMAGE_TAG"] = image.tag
-        data[f"{key}_IMAGE_CREATED_AT"] = image.created_at
-        data[f"{key}_IMAGE_DIGEST"] = image.digest
-        data[f"{key}_IMAGE_REF"] = image_ref(image.repository, image.tag, image.digest)
-        data[do_not_disrupt_key(name)] = str(name in protected).lower()
-        if image.acceptance_digest:
-            data[acceptance_digest_key(name)] = image.acceptance_digest
+        data.update(lock_entry(name, resolved[name], name in protected))
     return data
+
+
+def lock_entry(name: str, image: ResolvedImage, do_not_disrupt: bool = False) -> dict[str, str]:
+    """Return the image-lock keys for one service."""
+
+    key = image_lock_key(name)
+    entry = {
+        # A digest pin has no tag; the digest ref avoids a dangling "repository:".
+        f"{key}_IMAGE": (
+            image.image if image.tag else image_ref(image.repository, image.tag, image.digest)
+        ),
+        f"{key}_IMAGE_REPOSITORY": image.repository,
+        f"{key}_IMAGE_TAG": image.tag,
+        f"{key}_IMAGE_CREATED_AT": image.created_at,
+        f"{key}_IMAGE_DIGEST": image.digest,
+        f"{key}_IMAGE_REF": image_ref(image.repository, image.tag, image.digest),
+        do_not_disrupt_key(name): str(do_not_disrupt).lower(),
+    }
+    if image.acceptance_digest:
+        entry[acceptance_digest_key(name)] = image.acceptance_digest
+    return entry
 
 
 def build_lock_annotations(timestamp: str) -> dict[str, str]:

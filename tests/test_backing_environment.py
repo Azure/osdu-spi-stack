@@ -13,7 +13,7 @@ from typer.testing import CliRunner
 
 from spi import azure_infra, cli, deploy
 from spi.config import Config, Profile
-from spi.images import ResolvedImage
+from spi.images import ResolvedImage, image_lock_key, image_lock_names
 
 
 def _git_repository(ref_field: str, ref: str, revision: str) -> dict:
@@ -332,9 +332,22 @@ def _resolved_images() -> dict[str, ResolvedImage]:
     }
 
 
+def _complete_lock(*, without: tuple[str, ...] = ()) -> dict:
+    return {
+        "data": {
+            f"{image_lock_key(name)}_IMAGE": f"registry/{name}:tag"
+            for name in image_lock_names()
+            if name not in without
+        }
+    }
+
+
 def test_omitted_image_refresh_preserves_existing_lock(monkeypatch):
     config = Config.from_env("shared", profile=Profile.CORE)
-    monkeypatch.setattr(deploy, "read_lock", lambda required=False: {"data": {"existing": "lock"}})
+    monkeypatch.setattr(deploy, "read_lock", lambda required=False: _complete_lock())
+    monkeypatch.setattr(
+        deploy, "resolve_images", lambda **_kwargs: pytest.fail("registry lookup must not run")
+    )
     resolve = pytest.fail
     monkeypatch.setattr(
         deploy,
@@ -418,7 +431,7 @@ def test_explicit_no_refresh_fails_when_core_lock_is_missing(monkeypatch):
 
 def test_explicit_no_refresh_preserves_existing_core_lock(monkeypatch):
     config = Config.from_env("shared", profile=Profile.CORE)
-    monkeypatch.setattr(deploy, "read_lock", lambda required=False: {"data": {}})
+    monkeypatch.setattr(deploy, "read_lock", lambda required=False: _complete_lock())
     monkeypatch.setattr(
         deploy,
         "apply_image_lock",
@@ -426,6 +439,36 @@ def test_explicit_no_refresh_preserves_existing_core_lock(monkeypatch):
     )
 
     assert deploy._ensure_image_lock(config, False, {}) == {}
+
+
+@pytest.mark.parametrize("refresh_images", [None, False])
+def test_preserved_lock_gains_services_it_lacks_under_the_source_policy(
+    monkeypatch, refresh_images
+):
+    config = Config.from_env("shared", profile=Profile.CORE)
+    dataset = ResolvedImage("dataset", "registry/dataset", "a" * 40, "then", "sha256:dataset")
+    lookups, backfilled = [], []
+    monkeypatch.setattr(
+        deploy, "read_lock", lambda required=False: _complete_lock(without=("dataset",))
+    )
+    monkeypatch.setattr(
+        deploy,
+        "resolve_images",
+        lambda names, sources: lookups.append((names, sources)) or {"dataset": dataset},
+    )
+    monkeypatch.setattr(
+        deploy, "backfill_image_lock", lambda images: backfilled.append(images) or ["dataset"]
+    )
+    monkeypatch.setattr(
+        deploy,
+        "apply_image_lock",
+        lambda *_args, **_kwargs: pytest.fail("existing selections must not be re-resolved"),
+    )
+
+    deploy._ensure_image_lock(config, refresh_images, {}, {"partition": "Acme/partition"})
+
+    assert lookups == [(["dataset"], {"partition": "Acme/partition"})]
+    assert backfilled == [{"dataset": dataset}]
 
 
 def test_explicit_refresh_uses_pre_resolved_images(monkeypatch):
