@@ -20,6 +20,7 @@ and an empty digest falls back to today's `repository:tag` behavior. Skipped
 when Helm is not installed.
 """
 
+import re
 import shutil
 from pathlib import Path
 
@@ -91,6 +92,27 @@ def test_requests_the_cpu_admission_will_grant_every_container():
     for container in containers:
         requested = container["resources"]["requests"]["cpu"]
         assert _millicores(requested) >= 100, container["name"]
+
+
+def _reference_catalog_image() -> str:
+    manifest = REPO_ROOT / "software" / "stacks" / "osdu" / "services-reference" / "unit.yaml"
+    release = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+    return release["spec"]["values"]["initContainers"][0]["image"]
+
+
+def test_truststore_is_built_from_the_pinned_mcr_jdk_image():
+    """The reference catalog init containers pull the same image, so its layers are cached."""
+    deployment = _rendered_deployment({"redisTls": "true"})
+    pod = deployment["spec"]["template"]["spec"]
+    (container,) = [c for c in pod["initContainers"] if c["name"] == "import-ca-certs"]
+
+    assert re.fullmatch(
+        r"mcr\.microsoft\.com/openjdk/jdk:25-azurelinux@sha256:[0-9a-f]{64}", container["image"]
+    )
+    assert container["image"] == _reference_catalog_image()
+    # Headroom over 128Mi, where keytool from this image was OOM-killed under emulation.
+    assert container["resources"]["requests"]["memory"] == "128Mi"
+    assert container["resources"]["limits"]["memory"] == "256Mi"
 
 
 def test_pod_security_context_grants_non_root_containers_shared_volume_access():
