@@ -89,6 +89,7 @@ _OSDU_API_PATHS = [
     ("dataset", "/api/dataset/v1/"),
     ("secret", "/api/secret/v2/"),
     ("register", "/api/register/v1/"),
+    ("notification", "/api/notification/v1/"),
     ("workflow", "/api/workflow/v1/"),
     ("unit", "/api/unit/v3/"),
     ("crs-catalog", "/api/crs/catalog/v2/"),

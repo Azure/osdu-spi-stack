@@ -1,0 +1,86 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: notification
+  namespace: osdu-flux
+spec:
+  targetNamespace: osdu
+  dependsOn:
+    - name: register
+  interval: 30m
+  install:
+    timeout: 15m
+    remediation:
+      retries: 3
+  upgrade:
+    timeout: 15m
+    remediation:
+      retries: 3
+  chart:
+    spec:
+      chart: ./software/charts/osdu-spi-service
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: osdu-spi-stack-system
+  values:
+    replicaCount: ${NOTIFICATION_REPLICAS:=1}
+    resources:
+      requests:
+        cpu: "${NOTIFICATION_CPU_REQUEST:=300m}"
+        memory: "${NOTIFICATION_MEMORY_REQUEST:=896Mi}"
+      limits:
+        cpu: "${NOTIFICATION_CPU_LIMIT:=1}"
+        memory: "${NOTIFICATION_MEMORY_LIMIT:=1536Mi}"
+    image:
+      repository: ${NOTIFICATION_IMAGE_REPOSITORY}
+      tag: "${NOTIFICATION_IMAGE_TAG}"
+      digest: "${NOTIFICATION_IMAGE_DIGEST}"
+    karpenter:
+      doNotDisrupt: "${NOTIFICATION_DO_NOT_DISRUPT:=false}"
+    nodeSelector:
+      spi-pool: osdu
+    tolerations:
+      - key: workload
+        operator: Equal
+        value: "osdu"
+        effect: NoSchedule
+      - key: kubernetes.azure.com/scalesetpriority
+        operator: Equal
+        value: "spot"
+        effect: NoSchedule
+    istioProxyPin:
+      enabled: true
+    env:
+      - name: SPRING_APPLICATION_NAME
+        value: notification
+      - name: LOG_PREFIX
+        value: notification
+      - name: SERVER_SERVLET_CONTEXTPATH
+        value: /api/notification/v1/
+      - name: AZURE_PAAS_WORKLOADIDENTITY_ISENABLED
+        value: "true"
+      - name: ENTITLEMENTS_SERVICE_ENDPOINT
+        value: http://entitlements/api/entitlements/v2
+      - name: ENTITLEMENTS_SERVICE_API_KEY
+        value: OBSOLETE
+      - name: REGISTERATION_SERVICE_ENDPOINT
+        value: http://register/api/register/v1
+      - name: PARTITION_SERVICE_ENDPOINT
+        value: http://partition/api/partition/v1
+      - name: SERVICE_BUS_ENABLED
+        value: "true"
+      - name: EVENT_GRID_TO_SERVICE_BUS_ENABLED
+        value: "false"
+      - name: EVENT_GRID_ENABLED
+        value: "false"
+      - name: EXECUTOR_N_THREADS
+        value: "32"
+      - name: MAX_CONCURRENT_CALLS
+        value: "3"
+      - name: MAX_LOCK_RENEW_DURATION_SECONDS
+        value: "500"
+      - name: INITIAL_SUBSCRIPTION_MANAGER_DELAY_SECONDS
+        value: "0"
+      - name: CONSECUTIVE_SUBSCRIPTION_MANAGER_DELAY_SECONDS
+        value: "60"
