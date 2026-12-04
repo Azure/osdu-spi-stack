@@ -120,6 +120,10 @@ podFailurePolicy:
       "sensitive": true,
       "value": "elastic-endpoint"
     },
+    "encryption-key-identifier": {
+      "sensitive": true,
+      "value": "encryption-key-identifier"
+    },
     "elastic-username": {
       "sensitive": true,
       "value": "elastic-username"

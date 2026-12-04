@@ -52,6 +52,7 @@ var roleIds = {
   storageTableDataContributor: '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3'
   serviceBusDataSender: '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39'
   serviceBusDataReceiver: '4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0'
+  serviceBusDataOwner: '090c5cfd-751d-490a-894a-3ce6f1109419'
   acrPull: '7f951dda-4ed3-4680-a7ca-43fe172d538d'
   aksClusterUser: '4abbcc35-e782-43d8-92c5-2d3f1bd2253f'
 }
@@ -205,6 +206,16 @@ resource serviceBusReceiverAssignments 'Microsoft.Authorization/roleAssignments@
   name: guid(serviceBusNamespaces[i].id, principalId, roleIds.serviceBusDataReceiver)
   properties: {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roleIds.serviceBusDataReceiver)
+    principalId: principalId
+    principalType: 'ServicePrincipal'
+  }
+}]
+
+resource serviceBusOwnerAssignments 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (sbName, i) in serviceBusNames: {
+  scope: serviceBusNamespaces[i]
+  name: guid(serviceBusNamespaces[i].id, principalId, roleIds.serviceBusDataOwner)
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roleIds.serviceBusDataOwner)
     principalId: principalId
     principalType: 'ServicePrincipal'
   }

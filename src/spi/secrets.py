@@ -41,6 +41,7 @@ SEED_KEYS = [
     "airflow_api_secret_key",
     "airflow_jwt_secret",
     "airflow_fernet_key",
+    "register_subscriber_secret",
 ]
 
 
@@ -109,6 +110,9 @@ def get_or_create_seed() -> dict:
         if k not in seed:
             if k == "airflow_fernet_key":
                 seed[k] = _generate_fernet_key()
+            elif k == "register_subscriber_secret":
+                # Register accepts 8-30 characters and signs with the key hex-decoded.
+                seed[k] = secrets.token_hex(15)
             else:
                 seed[k] = _generate_password()
 
@@ -194,6 +198,12 @@ def _create_osdu_secrets(s: dict):
             "username": "osdu-workflow",
             "password": s["airflow_workflow_password"],
         },
+    )
+    # Register's test listener verifies push signatures with it; the acceptance suite needs the same value.
+    _kubectl_apply_secret(
+        "osdu",
+        "register-subscriber-secret",
+        {"SUBSCRIBER_SECRET": s["register_subscriber_secret"]},
     )
     for svc in ["indexer", "search"]:
         _kubectl_apply_secret(

@@ -99,7 +99,7 @@ Workload-Identity-capable replacement image
 ([ADR-005](decisions/005-workload-identity.md)).
 
 The core service set is partition, entitlements, legal, schema, storage, search,
-indexer, indexer-queue, file, dataset, secret, and workflow. The reference APIs are unit,
+indexer, indexer-queue, file, dataset, secret, register, and workflow. The reference APIs are unit,
 crs-conversion, and crs-catalog. Their configuration lives in
 [`services/`](../software/stacks/osdu/services/) and
 [`services-reference/`](../software/stacks/osdu/services-reference/).

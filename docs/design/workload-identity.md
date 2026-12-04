@@ -39,7 +39,7 @@ create ServiceAccounts in all of those namespaces. The module's
 ## Access and isolation
 
 The shared UAMI receives Key Vault Secrets User, Storage Blob Data Contributor,
-Service Bus Data Sender/Receiver, and AcrPull assignments. The current RBAC
+Service Bus Data Sender/Receiver/Owner, and AcrPull assignments. Data Owner lets register create and delete subscriptions on the partition topics. Key Vault Crypto User on each partition's `<partition>-encryption-key` lets register encrypt and decrypt subscriber secrets. The current RBAC
 module grants Storage Table Data Contributor on common Storage; its
 per-partition Storage assignments are for blobs.
 

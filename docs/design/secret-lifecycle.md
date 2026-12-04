@@ -14,7 +14,7 @@ secret. It does not eliminate the credential inventory below.
 |---|---|---|
 | `osdu-flux/spi-secrets` | CLI, generated on first bootstrap and reused on subsequent runs | CLI bootstrap and Key Vault writes |
 | Middleware Secrets in `platform` | CLI, copied from the seed | Elasticsearch, Redis, PostgreSQL, Airflow |
-| Elasticsearch and Airflow Secrets in `osdu` | CLI, copied from the seed | Service configurations that reference those Secrets |
+| Elasticsearch, Airflow and register Secrets in `osdu` | CLI, copied from the seed | Service configurations that reference those Secrets |
 | Azure metadata and `DISABLED` placeholders in Key Vault | Bicep | Azure-provider services using their configured Key Vault access |
 | Redis and per-partition Elasticsearch values in Key Vault | CLI after Flux activation | OSDU services reading shared or partition-prefixed values |
 | TLS certificates and CA material | cert-manager and ECK; trust-manager distributes CA copies | Gateways, middleware, and Java truststore initialization |
@@ -30,7 +30,9 @@ is missing, it generates a password for that field and persists the result.
 Existing complete seeds are reused. Passwords are random, not derived from the
 environment name.
 Airflow's Fernet key has a separate generator: URL-safe base64 encoding of
-32 random bytes, not the alphanumeric password format.
+32 random bytes, not the alphanumeric password format. Register's subscriber
+secret is 15 random bytes as hex (30 characters): register accepts 8 to 30
+characters and signs push challenges with the key hex-decoded.
 
 `ensure_secrets()` then applies these copies:
 
@@ -44,6 +46,7 @@ Airflow's Fernet key has a separate generator: URL-safe base64 encoding of
 | `platform/airflow-api-credentials` | Airflow administrator password, `osdu-workflow` user password, API secret, JWT secret, and Fernet key |
 | `osdu/indexer-elastic-secret`, `osdu/search-elastic-secret` | Elasticsearch username/password |
 | `osdu/workflow-airflow-credentials` | `osdu-workflow` Airflow username/password |
+| `osdu/register-subscriber-secret` | `SUBSCRIBER_SECRET`, the HMAC key register's test listener checks push signatures against |
 
 The Redis chart explicitly uses `existingSecret: redis-credentials`. CNPG
 references the CLI-created PostgreSQL Secrets, and Airflow reads
