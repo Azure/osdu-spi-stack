@@ -1,5 +1,5 @@
 env: shared
-stackVersion: v2.0.0
+stackVersion: v2.1.0
 profile: core
 location: westus3
 ingressMode: azure
