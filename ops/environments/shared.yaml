@@ -44,6 +44,18 @@ forks:
   - service: crs-conversion
     repo: Azure/osdu-spi-crs-conversion
     canonicalSource: fork
+  - service: dataset
+    repo: Azure/osdu-spi-dataset
+    canonicalSource: fork
+  - service: secret
+    repo: Azure/osdu-spi-secret
+    canonicalSource: fork
+  - service: register
+    repo: Azure/osdu-spi-register
+    canonicalSource: fork
+  - service: notification
+    repo: Azure/osdu-spi-notification
+    canonicalSource: fork
 resources:
   postgres:
     walStorage: 8Gi
