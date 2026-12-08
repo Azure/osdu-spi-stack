@@ -292,6 +292,7 @@ def spi_init_values_configmap(
     legal_tag: str = LEGAL_TAG_BASE,
     member_users: Sequence[str] = (),
     tenant_service_account: str = "",
+    role_seeds: Sequence[str] = (),
 ) -> str:
     """ConfigMap consumed by the osdu-spi-init HelmRelease via valuesFrom.
 
@@ -303,6 +304,7 @@ def spi_init_values_configmap(
     entitlements-members seeds into the root groups; omitted entirely when
     empty so the chart renders no Job. ``member_users`` are seeded into
     users, the service user groups, and service.storage.admin only.
+    ``role_seeds`` are ``<principal>=<group>`` pairs for the test roles.
     ``tenant_service_account`` is the OSDU workload identity's client id,
     written to every partition record.
     """
@@ -311,6 +313,8 @@ def spi_init_values_configmap(
     members_block = f"    entitlementsMembers:\n{member_lines}" if member_lines else ""
     user_lines = "".join(f"    - {m}\n" for m in sorted(set(member_users)))
     members_block += f"    entitlementsMemberUsers:\n{user_lines}" if user_lines else ""
+    seed_lines = "".join(f"    - {m}\n" for m in sorted(set(role_seeds)))
+    members_block += f"    entitlementsRoleSeeds:\n{seed_lines}" if seed_lines else ""
     if tenant_service_account:
         members_block += f"    tenantServiceAccount: {tenant_service_account}\n"
     return f"""\
@@ -376,6 +380,7 @@ def parse_init_values(text: str) -> dict:
     The shape is fixed: scalar keys and list keys whose items are ``- x``
     lines. Returns ``{"partitions": [...], "legalTag": "...",
     "entitlementsMembers": [...], "entitlementsMemberUsers": [...],
+    "entitlementsRoleSeeds": [...],
     "tenantServiceAccount": "..."}`` with absent keys missing.
     """
     parsed: dict = {}
@@ -406,19 +411,22 @@ def entitlements_members_job_name(
     members: Sequence[str],
     member_users: Sequence[str] = (),
     primary: bool = False,
+    role_seeds: Sequence[str] = (),
 ) -> str:
     """The Job name the chart renders for these member lists.
 
     Must match templates/entitlements-members.yaml: each list sortAlpha and
     join ",", seeded as "<admins>|<users>#<generation>", or "<admins>#<generation>"
-    with no member users so existing Jobs keep their name, with "@primary"
-    appended for the first partition, then sha256sum, trunc 8. A render test
-    holds the two together.
+    with no member users so existing Jobs keep their name, then "|roles:<seeds>"
+    when there are role seeds, "@primary" for the first partition, then
+    sha256sum, trunc 8. A render test holds the two together.
     """
     admins = ",".join(sorted(set(members)))
     users = ",".join(sorted(set(member_users)))
     generation = ENTITLEMENTS_MEMBERS_GENERATION
     seed = f"{admins}|{users}#{generation}" if users else f"{admins}#{generation}"
+    if role_seeds:
+        seed += "|roles:" + ",".join(sorted(set(role_seeds)))
     if primary:
         seed += "@primary"
     digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:8]

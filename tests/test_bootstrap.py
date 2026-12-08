@@ -324,6 +324,7 @@ class TestRefreshSpiInitValues:
     def test_keeps_the_tenant_service_account_when_the_annotation_is_unreadable(self):
         apply_yaml = self._run(
             "partitions:\n  - opendes\nlegalTag: demo-legaltag\nentitlementsMembers:\n  - id\n"
+            "entitlementsRoleSeeds:\n  - id=service.secret.editor\n"
             "tenantServiceAccount: osdu-id\n",
             "id",
             tenant_account="",
@@ -334,6 +335,7 @@ class TestRefreshSpiInitValues:
     def test_leaves_current_values_alone(self):
         apply_yaml = self._run(
             "partitions:\n  - opendes\nlegalTag: demo-legaltag\nentitlementsMembers:\n  - id\n"
+            "entitlementsRoleSeeds:\n  - id=service.secret.editor\n"
             "tenantServiceAccount: osdu-id\n",
             "id",
             tenant_account="osdu-id",

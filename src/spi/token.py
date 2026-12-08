@@ -41,6 +41,7 @@ from .templates import (
     NO_ACCESS_SERVICE_ACCOUNT,
     TESTER_NAMESPACE,
 )
+from .test_roles import ROLE_CLIENT_IDS_KEY, decode_client_ids, find_role_identity
 
 EXCHANGE_AUDIENCE = "api://AzureADTokenExchange"
 PROJECTED_TOKEN_DURATION = "10m"
@@ -156,14 +157,33 @@ CALLERS = {
 }
 
 
+def _role_caller(cluster_cfg: dict[str, str], role: str) -> tuple[str, str, str]:
+    """``(cluster-config key, client id, ServiceAccount)`` for ``<service>:<ROLE>``."""
+
+    service, _, name = role.partition(":")
+    identity = find_role_identity(cluster_cfg.get("AKS_CLUSTER_NAME", ""), service, name)
+    if identity is None:
+        raise TokenError(
+            f"{role} is not a test role played by an identity of its own; "
+            "spi info --json lists them under test_roles."
+        )
+    client_id = decode_client_ids(cluster_cfg.get(ROLE_CLIENT_IDS_KEY, "")).get(identity.name, "")
+    return f"{ROLE_CLIENT_IDS_KEY}[{identity.name}]", client_id, identity.service_account
+
+
 def mint_token(
-    *, caller: str = "deploy", no_access: bool = False, resource: Optional[str] = None
+    *,
+    caller: str = "deploy",
+    no_access: bool = False,
+    resource: Optional[str] = None,
+    role: str = "",
 ) -> MintedToken:
     """An app-only bearer as one of the environment's test callers.
 
     ``caller`` is ``deploy`` (admin), ``member`` (users and service user
     groups only), or ``no_access`` (no entitlements). ``no_access=True`` is
-    the older spelling of ``caller="no_access"``.
+    the older spelling of ``caller="no_access"``. ``role``, as
+    ``<service>:<ROLE>``, mints as that service's role identity instead.
 
     ``resource`` defaults to the audience ``spi info`` publishes as
     ``azure.token_audience``: the management audience unless the operator
@@ -172,8 +192,11 @@ def mint_token(
     cluster_cfg = read_cluster_config()
     if no_access:
         caller = "no_access"
-    key, service_account = CALLERS[caller]
-    client_id = cluster_cfg.get(key, "")
+    if role:
+        key, client_id, service_account = _role_caller(cluster_cfg, role)
+    else:
+        key, service_account = CALLERS[caller]
+        client_id = cluster_cfg.get(key, "")
     tenant_id = cluster_cfg.get("AZURE_TENANT_ID", "")
     missing = [
         name for name, value in ((key, client_id), ("AZURE_TENANT_ID", tenant_id)) if not value

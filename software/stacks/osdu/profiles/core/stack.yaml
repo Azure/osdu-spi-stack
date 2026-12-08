@@ -140,8 +140,8 @@ spec:
   path: ./software/stacks/osdu/members
   prune: true
   wait: true
-  # Outlasts the HelmRelease's 45m install timeout.
-  timeout: 50m
+  # Outlasts the HelmRelease's 60m install timeout.
+  timeout: 65m
   healthChecks:
     - apiVersion: helm.toolkit.fluxcd.io/v2
       kind: HelmRelease

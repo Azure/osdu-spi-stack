@@ -26,7 +26,7 @@ from unittest.mock import patch
 
 import pytest
 
-from spi import deploy, token
+from spi import azure_infra, deploy, token
 from spi.bootstrap import ensure_namespaces
 from spi.config import Config
 from spi.status import STATUS_API_VERSION
@@ -43,6 +43,8 @@ CLUSTER_CFG = {
     "DEPLOY_IDENTITY_CLIENT_ID": "deployer-client-id",
     "MEMBER_IDENTITY_CLIENT_ID": "member-client-id",
     "NO_ACCESS_IDENTITY_CLIENT_ID": "no-access-client-id",
+    "TEST_ROLE_CLIENT_IDS": '{"spi-stack-dev1-secret-admin":"secret-admin-client-id"}',
+    "AKS_CLUSTER_NAME": "spi-stack-dev1",
     "AZURE_TENANT_ID": "tenant-id",
 }
 
@@ -60,6 +62,7 @@ def _mint(
     resource=None,
     *,
     caller="deploy",
+    role="",
     entra=None,
     kubectl=_kubectl_ok,
     aad="uami-id",
@@ -81,7 +84,7 @@ def _mint(
         patch("spi.token.run_process", side_effect=kubectl) as run_process,
         patch("spi.token.urllib.request.urlopen", side_effect=urlopen),
     ):
-        minted = token.mint_token(caller=caller, no_access=no_access, resource=resource)
+        minted = token.mint_token(caller=caller, no_access=no_access, resource=resource, role=role)
     captured["kubectl"] = run_process.call_args.args[0]
     return minted, captured
 
@@ -122,6 +125,26 @@ def test_member_selects_the_member_identity_and_account():
     assert captured["kubectl"][3] == MEMBER_SERVICE_ACCOUNT
     assert captured["body"]["client_id"] == "member-client-id"
     assert minted.client_id == "member-client-id"
+
+
+def test_role_selects_the_role_identity_and_its_account():
+    minted, captured = _mint(role="secret:ADMIN")
+
+    assert captured["kubectl"][3] == "spi-secret-admin"
+    assert captured["body"]["client_id"] == "secret-admin-client-id"
+    assert minted.client_id == "secret-admin-client-id"
+
+
+@pytest.mark.parametrize(
+    ("role", "message"),
+    [
+        ("secret:PRIVILEGED_USER", "not a test role played by an identity of its own"),
+        ("secret:VIEWER", "spi-stack-dev1-secret-viewer"),
+    ],
+)
+def test_role_without_an_identity_is_refused(role, message):
+    with pytest.raises(token.TokenError, match=message):
+        _mint(role=role)
 
 
 def test_audience_follows_an_aad_client_id_override():
@@ -219,6 +242,17 @@ def test_bicep_federates_both_identities_to_the_tester_accounts():
     ]
     for parent in ("deployIdentity", "noAccessIdentity"):
         assert f"parent: {parent}\n  name: 'cluster-${{testerNamespace}}'" in source
+    assert "subject: 'system:serviceaccount:${testerNamespace}:${role.serviceAccount}'" in source
+
+
+def test_bicep_receives_each_role_identity_with_its_service_account():
+    """spi token mints through the ServiceAccount the Bicep credential trusts."""
+    params = azure_infra._build_bicep_params(Config.from_env("dev1"), "issuer", "oid", "User")
+
+    assert params["roleIdentities"] == [
+        {"name": f"spi-stack-dev1-secret-{slug}", "serviceAccount": f"spi-secret-{slug}"}
+        for slug in ("admin", "owner", "viewer")
+    ]
 
 
 def test_deploy_applies_annotated_tester_accounts():
@@ -243,6 +277,25 @@ def test_deploy_applies_annotated_tester_accounts():
     assert 'azure.workload.identity/client-id: "no-access-client-id"' in no_access
     member = next(y for y in applied if f"name: {MEMBER_SERVICE_ACCOUNT}\n" in y)
     assert 'azure.workload.identity/client-id: "member-client-id"' in member
+
+
+def test_deploy_applies_an_account_for_each_created_role_identity():
+    outputs = {
+        "identity_client_id": "uami-id",
+        "tenant_id": "tenant-id",
+        "role_identity_client_ids": {"spi-stack-dev1-secret-admin": "secret-admin-client-id"},
+    }
+    with (
+        patch("spi.deploy.display_yaml"),
+        patch("spi.deploy.kubectl_apply_yaml") as apply_yaml,
+    ):
+        deploy._create_osdu_config(Config.from_env("dev1"), outputs)
+    applied = [call.args[0] for call in apply_yaml.call_args_list]
+
+    admin = next(y for y in applied if "name: spi-secret-admin\n" in y)
+    assert f"namespace: {TESTER_NAMESPACE}\n" in admin
+    assert 'azure.workload.identity/client-id: "secret-admin-client-id"' in admin
+    assert not any("name: spi-secret-owner\n" in y for y in applied)
 
 
 def test_deploy_skips_tester_accounts_without_identity_outputs():

@@ -332,6 +332,25 @@ def test_add_refuses_a_seeded_identity_before_any_call(served):
     assert server.calls == []
 
 
+def test_the_no_access_and_role_identities_are_seeded_callers():
+    cluster_cfg = {
+        "DEPLOY_IDENTITY_CLIENT_ID": DEPLOY,
+        "NO_ACCESS_IDENTITY_CLIENT_ID": "No-Access-Id",
+        "TEST_ROLE_CLIENT_IDS": '{"spi-stack-dev-secret-admin":"Role-Id"}',
+    }
+    with (
+        patch("spi.users.collect_endpoint", return_value=BASE),
+        patch("spi.users.read_init_values", return_value="partitions:\n  - opendes\n"),
+        patch("spi.users.read_entitlements_domain", return_value=DOMAIN),
+        patch("spi.users.read_cluster_config", return_value=cluster_cfg),
+        patch("spi.users.read_workload_identity_client_id", return_value=WORKLOAD),
+    ):
+        env = users.load_environment()
+
+    assert env.seeded["no-access-id"] == "no-access identity"
+    assert env.seeded["role-id"] == "test role identity"
+
+
 def test_the_bearer_is_not_resent_to_a_redirect_target():
     with patch("spi.users.urllib.request.urlopen", return_value=_Response(b"{}")) as urlopen:
         users._request("GET", f"{BASE}/groups", "deploy", "opendes")

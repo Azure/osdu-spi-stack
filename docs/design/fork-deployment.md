@@ -197,7 +197,7 @@ phases; source promotion is separate from enabling trust:
 | Phase | Change | Needs |
 |---|---|---|
 | 1. Repository protection | Create the `spi-stack` environment, or open one restricted to a branch list, then stamp the five values | repository admin for environment rules; organization admin for organization values with `--org` |
-| 2. Azure trust | Enable `fork-<service>` on `spi-stack-<env>-deployer`, `spi-stack-<env>-member`, and `spi-stack-<env>-noaccess` for the subject GitHub signs for the repository's `spi-stack` environment (`repo:<org>/<fork>:environment:spi-stack` under the default template; ADR-032 lists the forms), after reading back that the environment exists and admits every branch | write on the three identities and read access to repository rules |
+| 2. Azure trust | Enable `fork-<service>` on `spi-stack-<env>-deployer`, `spi-stack-<env>-member`, `spi-stack-<env>-noaccess`, and the service's own role identities (ADR-045), such as `spi-stack-<env>-secret-admin`, for the subject GitHub signs for the repository's `spi-stack` environment (`repo:<org>/<fork>:environment:spi-stack` under the default template; ADR-032 lists the forms), after reading back that the environment exists and admits every branch | write on those identities and read access to repository rules |
 | 3. Source policy | Write `spi-source-<service>` on the RG: the repository after a passing promotion check, `azure`, or the recorded value repaired to the repository's casing (ADR-033) | RG tag write |
 | 4. Cluster projection | Project the credential roster into `spi-stack.osdu.dev/trusted-repos` and the mirror-sourced services into `spi-stack.osdu.dev/canonical-sources` on `osdu-image-lock`, without changing resolved images or pins | the operator's kube context |
 
@@ -346,11 +346,12 @@ without naming a service (`src/spi/declared.py`). It plans by default and
 applies with `--write`, in this order:
 
 1. Record `azure` for every undeclared service whose tag follows a fork.
-2. Revoke, on the deploy, member, and no-access identities, every
-   `fork-<service>` credential the declaration does not list and every
-   listed one whose subject is not the one GitHub signs for its declared
-   repository.
-3. Create each declared credential that is now absent.
+2. Revoke, on the deploy, member, no-access, and role identities, every
+   `fork-<service>` credential the declaration does not list, every listed
+   one whose subject is not the one GitHub signs for its declared
+   repository, and every one on a role identity that names another service.
+3. Create each declared credential that is now absent, on a role identity
+   only for its own service.
 4. Record each declared source tag.
 5. Rebuild the lock's `trusted-repos` and `canonical-sources` projections.
 

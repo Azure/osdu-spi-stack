@@ -11,6 +11,8 @@
 // service.storage.admin only, and the no-access identity never receives a
 // role assignment or an entitlements group; fork CI uses them to prove the
 // 403 path for a caller who is no data manager and the unknown-caller 401 path.
+// Each role identity plays one service's test role, such as secret's ADMIN, and
+// is trusted later only by that service's fork.
 
 @description('Resource name for the OSDU workload identity.')
 param name string
@@ -30,7 +32,10 @@ param location string
 @description('OIDC issuer URL of the AKS cluster; use an empty string only to omit federation.')
 param oidcIssuerUrl string
 
-@description('Namespace of the ServiceAccounts the deploy, member, and no-access identities trust.')
+@description('Role identities to create, each {name, serviceAccount}: one managed identity per service test role the three callers cannot play.')
+param roleIdentities array = []
+
+@description('Namespace of the ServiceAccounts the deploy, member, no-access, and role identities trust.')
 param testerNamespace string = 'spi-test'
 
 @description('ServiceAccount the deploy identity trusts; spi token mints through it.')
@@ -73,6 +78,11 @@ resource noAccessIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023
   name: noAccessIdentityName
   location: location
 }
+
+resource roleIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = [for role in roleIdentities: {
+  name: role.name
+  location: location
+}]
 
 // The Managed Identity RP rejects concurrent federated credential writes on
 // one identity (ConcurrentFederatedIdentityCredentialsWritesForSingleManagedIdentity).
@@ -127,6 +137,18 @@ resource noAccessClusterCredential 'Microsoft.ManagedIdentity/userAssignedIdenti
   }
 }
 
+resource roleClusterCredentials 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials@2023-01-31' = [for (role, i) in roleIdentities: if (!empty(oidcIssuerUrl)) {
+  parent: roleIdentity[i]
+  name: 'cluster-${testerNamespace}'
+  properties: {
+    issuer: oidcIssuerUrl
+    subject: 'system:serviceaccount:${testerNamespace}:${role.serviceAccount}'
+    audiences: [
+      'api://AzureADTokenExchange'
+    ]
+  }
+}]
+
 @description('Azure resource ID of the OSDU workload identity.')
 output resourceId string = identity.id
 
@@ -162,3 +184,10 @@ output noAccessIdentityClientId string = noAccessIdentity.properties.clientId
 
 @description('Principal ID of the no-access identity; bound nowhere.')
 output noAccessIdentityPrincipalId string = noAccessIdentity.properties.principalId
+
+@description('Each role identity as {name, clientId, principalId}, in roleIdentities order.')
+output roleIdentities array = [for (role, i) in roleIdentities: {
+  name: role.name
+  clientId: roleIdentity[i].properties.clientId
+  principalId: roleIdentity[i].properties.principalId
+}]

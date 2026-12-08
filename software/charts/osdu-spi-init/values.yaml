@@ -36,6 +36,12 @@ entitlementsMembers: []
 #    the test caller who passes a service's role check but no data-manager check.
 entitlementsMemberUsers: []
 
+# -- <principal>=<group> pairs entitlements-members adds for the services' test
+#    roles: each role identity's groups, and the groups the deploy identity is
+#    seeded with for the roles it plays. The CLI derives them from its test
+#    role configuration.
+entitlementsRoleSeeds: []
+
 # -- Groups that guard writes to the system database, which only the primary
 #    (first) partition hosts. entitlements-init creates them in that partition
 #    as the OSDU identity, which makes it their OWNER, and entitlements-members
@@ -95,8 +101,8 @@ activeDeadlineSeconds: 600
 legalActiveDeadlineSeconds: 3600
 
 # -- activeDeadlineSeconds for the members Jobs. init_members.py's worst case
-#    is 2472 s; test_members_deadline_covers_its_wait_budget recomputes it.
-membersActiveDeadlineSeconds: 2520
+#    is 3192 s; test_members_deadline_covers_its_wait_budget recomputes it.
+membersActiveDeadlineSeconds: 3240
 
 # -- The scripts treat 409 as success, so a retried failure is a real error.
 backoffLimit: 2
