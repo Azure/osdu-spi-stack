@@ -166,7 +166,12 @@ config.
   `data.default.viewers` and `data.default.owners` after the Azure tenant
   bootstrap, so the member reads and writes records ACL'd to those groups. `spi onboard` federates both on
   the same `fork-<service>` credential and subject as the deployer and
-  revokes all three together. `spi info --json` publishes them as
+  revokes all three together. When GitHub shows no repository at all, as
+  with a private fork a workflow token cannot read, the declared reconcile
+  copies a well-formed standing deployer credential's subject onto them and
+  onto the service's own role identities (ADR-045). A new deployer
+  credential still needs readable rules. `spi info --json` publishes the
+  member and no-access identities as
   `deploy_identity.member_client_id` and `deploy_identity.no_access_client_id`;
   forks read them per run instead of holding more repository values.
 - **The cluster is a second issuer for the same identities.**
