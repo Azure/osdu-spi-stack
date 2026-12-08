@@ -1959,3 +1959,19 @@ def test_list_flags_another_service_on_a_role_identity_whatever_its_subject(monk
     assert rows[f"fork-secret on {ROLE}"][0] == "correct"
     assert rows[f"fork-partition on {ROLE}"][0] == "drifted"
     assert "only secret's fork may hold it" in rows[f"fork-partition on {ROLE}"][1]
+
+
+def test_list_says_the_deployer_dropped_an_orphaned_role_credential(monkeypatch):
+    target = replace(TARGET, role_identities=(("secret", ROLE),))
+    secret = cred("secret", "Acme/osdu-spi-secret")
+    monkeypatch.setattr(
+        onboard, "read_roster", lambda t: (secret,) if t.identity_name == ROLE else ()
+    )
+    monkeypatch.setattr(onboard, "read_projection", lambda: {})
+
+    rows = {row.item: (row.state, row.detail) for row in onboard.list_trust(target)}
+
+    assert rows[f"fork-secret on {ROLE}"] == (
+        "drifted",
+        f"trusts Acme/osdu-spi-secret; {TARGET.identity_name} does not",
+    )

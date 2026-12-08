@@ -1691,7 +1691,7 @@ def list_trust(target: Target) -> list[Row]:
                 item = f"{credential_name(mirrored.service)} on {mirror_name}"
                 why = (
                     f"only {owner}'s fork may hold it"
-                    if owner
+                    if foreign
                     else f"{target.identity_name} does not"
                 )
                 rows.append(Row("azure", item, "drifted", f"trusts {_name(mirrored)}; {why}"))
