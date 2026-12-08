@@ -1047,6 +1047,22 @@ def test_members_refuses_role_seeds_before_any_write(
     assert result.routed("post") == []
 
 
+def test_members_refuses_a_missing_role_group_before_creating_any_group(
+    init_scripts, monkeypatch, capsys
+):
+    groups = {n: e for n, e in _ALL_GROUPS.items() if n not in _CREATED_GROUPS}
+    listing = json.dumps(
+        {"groups": [{"name": n, "email": e, "description": ""} for n, e in groups.items()]}
+    ).encode()
+    monkeypatch.setenv("ROLE_SEEDS", "role-id=service.secret.admin")
+
+    result = _run_members(init_scripts, monkeypatch, capsys, groups=_responds(200, listing))
+
+    assert "entitlements-members outcome: group_missing" in result.stdout
+    assert result.routed("create") == []
+    assert result.routed("post") == []
+
+
 def test_members_fails_closed_when_the_listing_exceeds_max_user_groups(
     init_scripts, monkeypatch, capsys
 ):

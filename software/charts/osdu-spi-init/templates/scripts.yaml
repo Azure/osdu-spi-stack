@@ -889,6 +889,15 @@ data:
                 f"{', '.join(member_users)} not seeded",
             )
             return 1
+        absent_role = sorted(
+            {g for _, g in role_seeds if not emails.get(g) and g not in CREATED_GROUPS}
+        )
+        if absent_role:
+            outcome(
+                "group_missing",
+                f"role seed groups not visible to the owner: {', '.join(absent_role)}",
+            )
+            return 1
         for name, description in CREATED_GROUPS.items():
             if emails.get(name):
                 continue
