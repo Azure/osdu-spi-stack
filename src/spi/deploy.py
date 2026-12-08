@@ -282,6 +282,7 @@ def _reconcile_declared(config: Config, declared: Declared, *, write: bool) -> d
         config.deploy_identity_name,
         config.member_identity_name,
         config.no_access_identity_name,
+        tuple((r.service, r.name) for r in role_identities(config.cluster_name)),
     )
     result = _declared.build(target, declared, lock=False, missing_ok=not write)
     if not write:
