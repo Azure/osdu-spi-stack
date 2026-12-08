@@ -286,14 +286,38 @@ class TestPlan:
             everywhere(cred("partition", PARTITION), sources={"partition": "azure"}),
             no_access_roster=(),
         )
-        unread = intent("partition", PARTITION, subject="", protection=None, unread="HTTP 403")
+        hidden = intent(
+            "partition", PARTITION, subject="", protection=None, unread="HTTP 404", hidden=True
+        )
 
-        result = reconcile(state, unread, lock=False)
+        result = reconcile(state, hidden, lock=False)
 
         assert commands(result) == [f"create fork-partition on {NO_ACCESS}"]
         assert result.actions[0].subject == credential_subject(PARTITION)
         assert result.blocked == []
         assert result.trusted == {"partition": PARTITION}
+
+    def test_a_forged_deployer_credential_is_not_rewritten_for_a_hidden_fork(self):
+        forged = replace(cred("partition", PARTITION), issuer="https://elsewhere.example")
+        hidden = intent(
+            "partition", PARTITION, subject="", protection=None, unread="HTTP 404", hidden=True
+        )
+
+        result = reconcile(everywhere(forged), hidden, lock=False)
+
+        assert f"create fork-partition on {DEPLOYER}" not in commands(result)
+        assert result.blocked == [f"partition from {PARTITION}: HTTP 404"]
+
+    def test_a_readable_fork_without_protection_blocks_a_mirror_despite_a_standing_deployer(
+        self,
+    ):
+        state = replace(everywhere(cred("partition", PARTITION)), no_access_roster=())
+        unprotected = intent("partition", PARTITION, protection=Protection(exists=False))
+
+        result = reconcile(state, unprotected, lock=False)
+
+        assert [c for c in commands(result) if " on " in c] == []
+        assert result.blocked and "does not protect spi-stack" in result.blocked[0]
 
     def test_an_unreadable_github_blocks_a_fork_the_deployer_does_not_trust(self):
         unread = intent("partition", PARTITION, subject="", protection=None, unread="HTTP 403")
@@ -384,7 +408,17 @@ class TestReadIntent:
         )
 
         assert (found.repo, found.subject, found.protection) == (LEGAL, "", None)
-        assert found.unread == "gh cannot read it"
+        assert found.unread == "gh cannot read it" and found.hidden
+
+    def test_a_refused_subject_is_not_a_hidden_repository(self, github, monkeypatch):
+        def refused(repo):
+            raise OnboardError("reset the OIDC template")
+
+        monkeypatch.setattr(declared, "read_subject", refused)
+
+        found = declared.read_intent(self.FORK, everywhere(sources={"legal": LEGAL}), {})
+
+        assert found.unread == "reset the OIDC template" and not found.hidden
 
     def test_a_refused_promotion_is_carried_not_raised(self, github, monkeypatch):
         def refuse(service, repo):
@@ -474,9 +508,11 @@ def test_a_role_identity_is_trusted_only_by_its_own_service_fork():
 
 def test_a_new_role_identity_copies_its_fork_subject_when_github_is_unreadable():
     state = everywhere(cred("secret", SECRET), role_rosters={ROLE: ()})
-    unread = intent("secret", SECRET, subject="", protection=None, unread="gh cannot read it")
+    hidden = intent(
+        "secret", SECRET, subject="", protection=None, unread="gh cannot read it", hidden=True
+    )
 
-    result = plan(ROLE_TARGET, owner(), (unread,), state, {"secret": SECRET}, lock=False)
+    result = plan(ROLE_TARGET, owner(), (hidden,), state, {"secret": SECRET}, lock=False)
 
     assert [c for c in commands(result) if " on " in c] == [f"create fork-secret on {ROLE}"]
     assert result.blocked == []
