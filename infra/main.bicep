@@ -28,6 +28,9 @@ param memberIdentityName string
 @description('Resource name for the no-access identity fork CI federates to for the unknown-caller 401 path.')
 param noAccessIdentityName string
 
+@description('Role identities to create, each {name, serviceAccount}; the CLI derives them from its test role configuration.')
+param roleIdentities array = []
+
 @description('Name of the existing AKS cluster from aks.bicep; scopes the deploy identity Cluster User grant.')
 param clusterName string
 
@@ -129,6 +132,7 @@ module identityModule 'modules/identity.bicep' = {
     deployIdentityName: deployIdentityName
     memberIdentityName: memberIdentityName
     noAccessIdentityName: noAccessIdentityName
+    roleIdentities: roleIdentities
     location: location
     oidcIssuerUrl: oidcIssuerUrl
   }
@@ -392,6 +396,9 @@ output noAccessIdentityClientId string = identityModule.outputs.noAccessIdentity
 
 @description('Principal ID of the no-access identity; holds no role assignment.')
 output noAccessIdentityPrincipalId string = identityModule.outputs.noAccessIdentityPrincipalId
+
+@description('Each role identity as {name, clientId, principalId}; spi info publishes the client ids under test_roles.')
+output roleIdentities array = identityModule.outputs.roleIdentities
 
 @description('Vault URI used by OSDU services to retrieve configuration secrets.')
 output keyvaultUri string = keyvaultModule.outputs.uri

@@ -66,6 +66,7 @@ from .shell import gather_reads, kubectl_json
 from .stack_version import collect_running_version, skew_message
 from .status import STATUS_API_VERSION
 from .templates import LEGAL_TAG_BASE, entitlements_members_job_name, parse_init_values
+from .test_roles import ROLE_CLIENT_IDS_KEY, decode_client_ids, published_roles
 
 MANAGEMENT_AUDIENCE = "https://management.azure.com"
 
@@ -264,7 +265,11 @@ def _legal_tag_seeded(partition: str) -> bool:
 
 
 def _entitlements_seeded(
-    partition: str, members: list[str], member_users: Sequence[str] = (), primary: bool = False
+    partition: str,
+    members: list[str],
+    member_users: Sequence[str] = (),
+    primary: bool = False,
+    role_seeds: Sequence[str] = (),
 ) -> bool:
     """Whether entitlements-members has added the configured members for this partition.
 
@@ -274,7 +279,7 @@ def _entitlements_seeded(
     """
     if not members:
         return False
-    name = entitlements_members_job_name(partition, members, member_users, primary)
+    name = entitlements_members_job_name(partition, members, member_users, primary, role_seeds)
     data = kubectl_json(["get", "job", name, "-n", "osdu"])
     return bool(((data or {}).get("status") or {}).get("succeeded"))
 
@@ -505,9 +510,10 @@ def _collect_info() -> dict:
     seeded = gather_reads([partial(_legal_tag_seeded, name) for name in partitions])
     members = _parse_members_from_values_yaml(init_values)
     member_users = _parse_member_users_from_values_yaml(init_values)
+    seeds = list(parse_init_values(init_values).get("entitlementsRoleSeeds") or [])
     members_seeded = gather_reads(
         [
-            partial(_entitlements_seeded, name, members, member_users, i == 0)
+            partial(_entitlements_seeded, name, members, member_users, i == 0, seeds)
             for i, name in enumerate(partitions)
         ]
     )
@@ -552,6 +558,13 @@ def _collect_info() -> dict:
             "resource_group": rg,
             "cluster": cluster_cfg.get("AKS_CLUSTER_NAME", ""),
         },
+        # Who plays each service's test roles and the groups each must and must
+        # not hold; a role identity's client_id is empty until spi up creates it.
+        "test_roles": published_roles(
+            cluster_cfg.get("AKS_CLUSTER_NAME", ""),
+            cluster_cfg.get("DEPLOY_IDENTITY_CLIENT_ID", ""),
+            decode_client_ids(cluster_cfg.get(ROLE_CLIENT_IDS_KEY, "")),
+        ),
         "partitions": [
             {
                 "name": partitions[i],

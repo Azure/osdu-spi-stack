@@ -957,6 +957,12 @@ def token(
     me: bool = typer.Option(
         False, "--me", help="Print your own az token instead of minting as an identity"
     ),
+    role: Optional[str] = typer.Option(
+        None,
+        "--role",
+        metavar="SERVICE:ROLE",
+        help="Mint as a service's test role identity, for example secret:ADMIN",
+    ),
     resource: Optional[str] = typer.Option(
         None,
         "--resource",
@@ -964,7 +970,7 @@ def token(
     ),
     output_json: bool = typer.Option(False, "--json", help="Machine-readable JSON output"),
 ):
-    """Mint a bearer token as the deploy, member, or no-access identity, or print your own.
+    """Mint a bearer token as the deploy, member, no-access, or a role identity, or print your own.
 
     The deploy identity is the default. --me prints the signed-in person's
     token, which calls the APIs once 'spi users add --me' has made them a
@@ -978,8 +984,8 @@ def token(
     from .token import TokenError, mint_token
 
     error_console.print(f"  [dim]Cluster context: {ctx}[/dim]")
-    if sum((member, no_access, me)) > 1:
-        error_console.print("[error]Choose one of --member, --no-access, and --me.[/error]")
+    if sum((member, no_access, me, bool(role))) > 1:
+        error_console.print("[error]Choose one of --member, --no-access, --role, and --me.[/error]")
         raise typer.Exit(code=1)
     if me:
         try:
@@ -997,7 +1003,7 @@ def token(
         return
     caller = "member" if member else "no_access" if no_access else "deploy"
     try:
-        minted = mint_token(caller=caller, resource=resource)
+        minted = mint_token(caller=caller, resource=resource, role=role or "")
     except (ClusterConfigError, TokenError) as exc:
         error_console.print(f"[error]{exc}[/error]")
         raise typer.Exit(code=1)

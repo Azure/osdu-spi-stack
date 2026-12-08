@@ -445,3 +445,30 @@ class TestApply:
         declared.apply(result)
 
         assert azure["projected"] == []
+
+
+SECRET = "Acme/osdu-spi-secret"
+ROLE = "spi-stack-dev1-secret-admin"
+ROLE_TARGET = replace(TARGET, role_identities=(("secret", ROLE),))
+
+
+def test_a_role_identity_is_trusted_only_by_its_own_service_fork():
+    state = everywhere(cred("partition", PARTITION), role_rosters={ROLE: ()})
+    named = {"partition": PARTITION}
+    intents = (intent("partition", PARTITION), intent("secret", SECRET))
+
+    result = plan(ROLE_TARGET, owner(), intents, state, named, lock=False)
+
+    writes = [c for c in commands(result) if c.endswith(f"on {ROLE}")]
+    assert writes == [f"create fork-secret on {ROLE}"]
+
+
+def test_another_service_credential_on_a_role_identity_is_revoked():
+    stray = cred("partition", PARTITION)
+    state = everywhere(stray, role_rosters={ROLE: (stray,)})
+    named = {"partition": PARTITION}
+
+    result = plan(ROLE_TARGET, owner(), (intent("partition", PARTITION),), state, named, lock=False)
+
+    assert [c for c in commands(result) if ROLE in c] == [f"delete fork-partition on {ROLE}"]
+    assert any("only secret's fork may hold it" in row.detail for row in result.rows)

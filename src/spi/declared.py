@@ -120,7 +120,12 @@ class Reconciliation:
 
 
 def bootstrap_target(
-    env: str, resource_group: str, deployer: str, member: str, no_access: str
+    env: str,
+    resource_group: str,
+    deployer: str,
+    member: str,
+    no_access: str,
+    role_identities: tuple[tuple[str, str], ...] = (),
 ) -> Target:
     """The identities ``spi up`` reconciles, named from its config instead of the cluster."""
 
@@ -132,6 +137,7 @@ def bootstrap_target(
         values={},
         no_access_identity_name=no_access,
         member_identity_name=member,
+        role_identities=role_identities,
     )
 
 
@@ -154,6 +160,10 @@ def observe(target: Target, *, lock: bool = True, missing_ok: bool = False) -> S
             if target.no_access_identity_name
             else ()
         ),
+        role_rosters={
+            name: read_roster(target.role(service, name), missing_ok=missing_ok)
+            for service, name in target.role_identities
+        },
         projection=read_projection() if lock else {},
         sources=read_source_tags(
             target.resource_group,
@@ -265,10 +275,14 @@ def plan(
             if not cred.service:
                 continue
             declared_service = cred.service in by_service
-            if declared_service and not stale(cred):
+            foreign = bool(identity.owner) and cred.service != identity.owner
+            if declared_service and not foreign and not stale(cred):
                 continue
-            if not declared_service:
-                item = f"{cred.name} on {identity.identity_name}"
+            item = f"{cred.name} on {identity.identity_name}"
+            if foreign:
+                why = f"only {identity.owner}'s fork may hold it"
+                rows.append(Row("azure", item, "drifted", f"trusts {_named(cred)}; {why}"))
+            elif not declared_service:
                 rows.append(Row("azure", item, "drifted", f"trusts {_named(cred)}; not declared"))
             revoke = revoke_step(identity, cred.service, roster)
             assert revoke is not None
@@ -288,6 +302,8 @@ def plan(
         blocker = _write_blocker(intent, subject)
         trusted, stranded = True, False
         for identity, roster in identities:
+            if identity.owner and identity.owner != intent.service:
+                continue
             existing = find_credential(roster, intent.service)
             item = f"{credential_name(intent.service)} on {identity.identity_name}"
             replaced = (identity.identity_name, intent.service) in revoked

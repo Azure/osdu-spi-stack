@@ -7,7 +7,8 @@ you may not use this file except in compliance with the License.
 
 # One Job per partition, adding each member to the root entitlement groups, and
 # to the system groups in the primary partition, and each member user to users,
-# the service user groups, and service.storage.admin.
+# the service user groups, and service.storage.admin, and each role seed's
+# principal to its one group.
 # The name hashes the lists and the seed generation so a changed list, a
 # changed seed, or a changed spec renders a new Job, leaving out the member-user list when it is
 # empty so existing Jobs keep their name. The primary partition's seed is marked,
@@ -19,6 +20,10 @@ you may not use this file except in compliance with the License.
 {{- $seed := printf "%s#%v" ($members | join ",") .Values.membersGeneration }}
 {{- if $memberUsers }}
 {{- $seed = printf "%s|%s#%v" ($members | join ",") ($memberUsers | join ",") .Values.membersGeneration }}
+{{- end }}
+{{- $roleSeeds := .Values.entitlementsRoleSeeds | default list | sortAlpha }}
+{{- if $roleSeeds }}
+{{- $seed = printf "%s|roles:%s" $seed ($roleSeeds | join ",") }}
 {{- end }}
 {{- range $partition := .Values.partitions }}
 {{- $primary := eq $partition (first $.Values.partitions) }}
@@ -60,6 +65,10 @@ spec:
               value: {{ $members | join "," | quote }}
             - name: MEMBER_USERS
               value: {{ $memberUsers | join "," | quote }}
+            {{- if $roleSeeds }}
+            - name: ROLE_SEEDS
+              value: {{ $roleSeeds | join "," | quote }}
+            {{- end }}
             {{- if and $.Values.systemGroups $primary }}
             - name: SYSTEM_GROUPS
               value: {{ $.Values.systemGroups | join "," | quote }}

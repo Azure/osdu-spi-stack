@@ -78,6 +78,7 @@ from .templates import (
     spi_init_values_configmap,
     workload_identity_sa,
 )
+from .test_roles import role_identities, role_seeds
 
 GITREPO_NAME = "osdu-spi-stack-system"
 
@@ -139,6 +140,19 @@ def _create_osdu_config(config: Config, infra_outputs: dict) -> None:
         )
         display_yaml(sa_yaml, f"ServiceAccount: {sa_name} in {TESTER_NAMESPACE}")
         kubectl_apply_yaml(sa_yaml, f"apply {sa_name} in {TESTER_NAMESPACE}")
+    role_ids = infra_outputs.get("role_identity_client_ids") or {}
+    for role in role_identities(config.cluster_name):
+        client_id = role_ids.get(role.name, "")
+        if not client_id:
+            continue
+        sa_yaml = workload_identity_sa(
+            namespace=TESTER_NAMESPACE,
+            client_id=client_id,
+            tenant_id=infra_outputs.get("tenant_id", ""),
+            name=role.service_account,
+        )
+        display_yaml(sa_yaml, f"ServiceAccount: {role.service_account} in {TESTER_NAMESPACE}")
+        kubectl_apply_yaml(sa_yaml, f"apply {role.service_account} in {TESTER_NAMESPACE}")
     display_result("Workload Identity ServiceAccounts created")
 
 
@@ -177,6 +191,11 @@ def _create_spi_init_values(config: Config, infra_outputs: dict) -> None:
         [m for m in members if m],
         member_users=[m for m in member_users if m],
         tenant_service_account=infra_outputs.get("identity_client_id", ""),
+        role_seeds=role_seeds(
+            config.cluster_name,
+            infra_outputs.get("deploy_identity_client_id", ""),
+            infra_outputs.get("role_identity_client_ids") or {},
+        ),
     )
     display_yaml(yaml_content, "ConfigMap: spi-init-values")
     kubectl_apply_yaml(yaml_content, "apply spi-init-values ConfigMap")
@@ -263,6 +282,7 @@ def _reconcile_declared(config: Config, declared: Declared, *, write: bool) -> d
         config.deploy_identity_name,
         config.member_identity_name,
         config.no_access_identity_name,
+        tuple((r.service, r.name) for r in role_identities(config.cluster_name)),
     )
     result = _declared.build(target, declared, lock=False, missing_ok=not write)
     if not write:

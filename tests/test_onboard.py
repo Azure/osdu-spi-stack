@@ -104,13 +104,14 @@ def make_plan(
     remove=False,
     canonical_source="",
     recorded: str | None = AZURE_SOURCE,
+    target: Target = TARGET,
 ) -> Plan:
     """``recorded`` seeds the service's source tag, so trust tests plan no source write."""
 
     if recorded is not None and service not in state.sources:
         state = replace(state, sources={**state.sources, service: recorded})
     plan = Plan(
-        TARGET,
+        target,
         service,
         repo,
         subject=credential_subject(repo) if repo else "",
@@ -1903,3 +1904,74 @@ class TestDeclaredEnvironment:
 
         with pytest.raises(OnboardError, match="Could not read federated credentials"):
             onboard.read_roster(TARGET, missing_ok=True)
+
+
+ROLE = "spi-stack-dev1-secret-admin"
+
+
+@pytest.mark.parametrize(("service", "trusted"), [("secret", True), ("partition", False)])
+def test_onboard_writes_a_role_identity_only_for_its_own_service(service, trusted):
+    target = replace(TARGET, role_identities=(("secret", ROLE),))
+    plan = make_plan(
+        State(roster=(), projection={}, protection=PROTECTED, values=correct_values()),
+        service=service,
+        repo=f"Acme/osdu-spi-{service}",
+        skip_repo=True,
+        target=target,
+    )
+
+    on_role = [s for s in plan.steps if ROLE in s.argv]
+    assert bool(on_role) is trusted
+    assert any(ROLE in r.item for r in plan.rows) is trusted
+
+
+def test_load_target_names_only_the_role_identities_that_exist():
+    roles = {
+        "secret": {
+            "PRIVILEGED_USER": {"caller": "deploy", "client_id": "deploy-id"},
+            "ADMIN": {"caller": "role", "identity": ROLE, "client_id": "admin-id"},
+            "VIEWER": {
+                "caller": "role",
+                "identity": "spi-stack-dev1-secret-viewer",
+                "client_id": "",
+            },
+        }
+    }
+
+    assert onboard.published_role_identities({"test_roles": roles}) == (("secret", ROLE),)
+    assert onboard.published_role_identities({}) == ()
+
+
+def test_list_flags_another_service_on_a_role_identity_whatever_its_subject(monkeypatch):
+    target = replace(TARGET, role_identities=(("secret", ROLE),))
+    secret = cred("secret", "Acme/osdu-spi-secret")
+    deployer = (cred("partition", REPO), secret)
+    foreign = cred("partition", REPO, subject="repo:Acme/osdu-spi-partition:ref:refs/heads/main")
+    monkeypatch.setattr(
+        onboard,
+        "read_roster",
+        lambda t: (secret, foreign) if t.identity_name == ROLE else deployer,
+    )
+    monkeypatch.setattr(onboard, "read_projection", lambda: onboard.roster_repos(deployer))
+
+    rows = {row.item: (row.state, row.detail) for row in onboard.list_trust(target)}
+
+    assert rows[f"fork-secret on {ROLE}"][0] == "correct"
+    assert rows[f"fork-partition on {ROLE}"][0] == "drifted"
+    assert "only secret's fork may hold it" in rows[f"fork-partition on {ROLE}"][1]
+
+
+def test_list_says_the_deployer_dropped_an_orphaned_role_credential(monkeypatch):
+    target = replace(TARGET, role_identities=(("secret", ROLE),))
+    secret = cred("secret", "Acme/osdu-spi-secret")
+    monkeypatch.setattr(
+        onboard, "read_roster", lambda t: (secret,) if t.identity_name == ROLE else ()
+    )
+    monkeypatch.setattr(onboard, "read_projection", lambda: {})
+
+    rows = {row.item: (row.state, row.detail) for row in onboard.list_trust(target)}
+
+    assert rows[f"fork-secret on {ROLE}"] == (
+        "drifted",
+        f"trusts Acme/osdu-spi-secret; {TARGET.identity_name} does not",
+    )
