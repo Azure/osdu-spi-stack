@@ -114,6 +114,9 @@ The three identities also trust one ServiceAccount each on the cluster's OIDC
 issuer: `spi-test/spi-deployer`, `spi-test/spi-member`, and
 `spi-test/spi-no-access`, applied by
 `spi up` with the matching `azure.workload.identity/client-id` annotation.
+Each role identity a service's suite needs (ADR-045), such as
+`<cluster>-secret-admin`, trusts `spi-test/spi-<service>-<role>` the same way,
+and `spi token --role secret:ADMIN` mints through it.
 `spi token` runs `kubectl create token` for the account with audience
 `api://AzureADTokenExchange` and a ten-minute lifetime, then posts it as a
 client assertion to `https://login.microsoftonline.com/<tenant>/oauth2/token`
@@ -211,7 +214,7 @@ scope.
 | Token path | Configuration |
 |---|---|
 | Bootstrap Jobs | Management audience, accepted by the template's Entra v1 issuer rule with or without a trailing slash |
-| Acceptance callers (deploy, member, and no-access identities) | `azure.token_audience` from `spi info --json`; the management audience unless an operator overrides `AAD_CLIENT_ID` |
+| Acceptance callers (deploy, member, no-access, and role identities) | `azure.token_audience` from `spi info --json`; the management audience unless an operator overrides `AAD_CLIENT_ID` |
 | OSDU service-to-service calls | `${aadClientId}/.default` scope; application audience accepted by the v1 and v2 issuer rules |
 | Core Airflow tasks | `spi-cluster-config/OSDU_TOKEN_AUDIENCE`, resolved with the same policy as acceptance callers, plus the run's caller in `on-behalf-of` |
 

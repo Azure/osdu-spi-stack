@@ -92,6 +92,7 @@ def _wire(
             "DEPLOY_IDENTITY_PRINCIPAL_ID": "deployer-principal-id",
             "MEMBER_IDENTITY_CLIENT_ID": "member-client-id",
             "NO_ACCESS_IDENTITY_CLIENT_ID": "noaccess-client-id",
+            "TEST_ROLE_CLIENT_IDS": '{"spi-stack-shared-secret-admin":"admin-client-id"}',
             "AZURE_TENANT_ID": "tenant-id",
             "AZURE_SUBSCRIPTION_ID": "subscription-id",
             "AZURE_RESOURCE_GROUP": "spi-stack-shared",
@@ -108,7 +109,7 @@ def _wire(
     monkeypatch.setattr(
         info,
         "_entitlements_seeded",
-        lambda partition, members, member_users=(), primary=False: bool(members) and members_seeded,
+        lambda partition, members, *rest: bool(members) and members_seeded,
     )
     monkeypatch.setattr(info, "read_entitlements_domain", lambda: entitlements_domain)
     monkeypatch.setattr(info, "_read_deploy_record", lambda: record)
@@ -334,7 +335,7 @@ def test_info_reads_the_primary_members_job_only_for_the_first_partition(monkeyp
     _wire(monkeypatch, partitions=["opendes", "second"])
     seen = []
 
-    def seeded(partition, members, member_users=(), primary=False):
+    def seeded(partition, members, member_users=(), primary=False, role_seeds=()):
         seen.append((partition, primary))
         return True
 
@@ -547,6 +548,31 @@ def test_info_json_publishes_the_deploy_identity_values(monkeypatch):
         "cluster": "spi-stack-shared",
     }
     assert "deployer-principal-id" not in str(block)
+
+
+def test_info_json_publishes_who_plays_each_test_role(monkeypatch):
+    """A role identity's client id is empty until it exists; deploy plays its role by id."""
+    _wire(monkeypatch)
+
+    secret = info.collect_info()["test_roles"]["secret"]
+
+    assert secret["ADMIN"] == {
+        "caller": "role",
+        "identity": "spi-stack-shared-secret-admin",
+        "client_id": "admin-client-id",
+        "groups": ["users", "service.entitlements.user", "service.secret.admin"],
+        "forbidden": [],
+        "distinct_from": [],
+    }
+    assert secret["OWNER_USER"]["client_id"] == ""
+    assert secret["OWNER_USER"]["distinct_from"] == ["PRIVILEGED_USER"]
+    assert secret["PRIVILEGED_USER"] == {
+        "caller": "deploy",
+        "client_id": "deployer-client-id",
+        "groups": ["service.secret.editor"],
+        "forbidden": ["service.secret.admin"],
+        "distinct_from": [],
+    }
 
 
 def test_info_json_publishes_the_elasticsearch_forward_target(monkeypatch):

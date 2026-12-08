@@ -241,6 +241,31 @@ def test_members_job_name_covers_member_users():
     assert env["MEMBER_USERS"] == "member-client-id"
 
 
+def test_members_job_name_covers_role_seeds():
+    """Role seeds render as ROLE_SEEDS and enter the Job name the CLI computes."""
+    members = ["deployer-client-id"]
+    seeds = ["role-id=service.secret.admin", "deployer-client-id=service.secret.editor"]
+    docs = _render(
+        ["opendes"],
+        {
+            "coreEnabled": "false",
+            "legalEnabled": "false",
+            "entitlementsMembers[0]": members[0],
+            "entitlementsRoleSeeds[0]": seeds[0],
+            "entitlementsRoleSeeds[1]": seeds[1],
+        },
+    )
+    job = _jobs(docs, "entitlements-members")[0]
+
+    assert job["metadata"]["name"] == entitlements_members_job_name(
+        "opendes", members, primary=True, role_seeds=seeds
+    )
+    assert job["metadata"]["name"] != entitlements_members_job_name(
+        "opendes", members, primary=True
+    )
+    assert _env(job)["ROLE_SEEDS"] == ",".join(sorted(seeds))
+
+
 def test_members_job_name_keeps_the_legacy_seed_without_member_users():
     """Before member users existed the seed was "<admins>#<generation>"; an
     environment with none must still render under that name, or a chart
@@ -572,6 +597,7 @@ def test_members_deadline_covers_its_wait_budget(init_scripts):
         + 1
         + 2 * const["MAX_USER_GROUPS"]
         + 2 * len(const["MEMBER_USER_GROUPS"])
+        + 2 * const["MAX_ROLE_SEEDS"]
     )
     docs = _render(["opendes"], _MEMBERS)
     job = _jobs(docs, "entitlements-members")[0]
@@ -977,6 +1003,47 @@ def test_members_fails_before_any_write_when_a_system_group_is_missing(
         "entitlements-members outcome: group_missing: system groups not visible to the "
         f"owner: {_SYSTEM_GROUP}; deployer-client-id not seeded"
     )
+    assert result.routed("post") == []
+
+
+def test_members_adds_each_role_seed_to_its_one_group(init_scripts, monkeypatch, capsys):
+    monkeypatch.setenv("ROLE_SEEDS", "role-id=service.legal.user,role-id=service.entitlements.user")
+    result = _run_members(init_scripts, monkeypatch, capsys)
+
+    assert result.exit_code == 0
+    role_posts = {
+        p.url.rsplit("/groups/", 1)[1].removesuffix("/members")
+        for p in result.routed("post")
+        if json.loads(p.body)["email"] == "role-id"
+    }
+    assert role_posts == {
+        _ALL_GROUPS["service.legal.user"],
+        _ALL_GROUPS["service.entitlements.user"],
+    }
+
+
+@pytest.mark.parametrize(
+    ("seeds", "expected"),
+    [
+        (
+            "role-id=service.secret.admin",
+            "group_missing: role seed groups not visible to the owner: service.secret.admin",
+        ),
+        ("role-id", "config_missing: ROLE_SEEDS entry 'role-id' is not <principal>=<group>"),
+        (None, "too_many_role_seeds"),
+    ],
+)
+def test_members_refuses_role_seeds_before_any_write(
+    init_scripts, monkeypatch, capsys, seeds, expected
+):
+    if seeds is None:
+        count = _script_constants(init_scripts["init_members.py"])["MAX_ROLE_SEEDS"] + 1
+        seeds = ",".join(f"role-{i}=service.legal.user" for i in range(count))
+    monkeypatch.setenv("ROLE_SEEDS", seeds)
+    result = _run_members(init_scripts, monkeypatch, capsys)
+
+    assert result.exit_code == 1
+    assert result.termination_message.startswith(f"entitlements-members outcome: {expected}")
     assert result.routed("post") == []
 
 

@@ -664,7 +664,8 @@ data:
     entitlements-init creates. Each configured member user, the test caller
     who is no data manager, is added to users, to every service.<name>.user
     group the listing carries, and to the fixed MEMBER_USER_GROUPS, and
-    nothing else.
+    nothing else. Each ROLE_SEEDS pair, <principal>=<group>, adds a test role's
+    principal to that one group.
 
     The Azure provider's tenant-provisioning does not create the two
     impersonation groups the core defines, users.datalake.delegation (who may
@@ -682,17 +683,19 @@ data:
       2. GET /groups as the owner; the email domain is whatever entitlements
          was deployed with. With member users, refuse before any write when
          the listing carries more than MAX_USER_GROUPS service.<name>.user
-         groups or lacks one of MEMBER_USER_GROUPS.
+         groups or lacks one of MEMBER_USER_GROUPS, or when ROLE_SEEDS holds
+         more than MAX_ROLE_SEEDS pairs or names a group the listing lacks.
       3. POST /groups for each impersonation group the listing lacks.
       4. Select the six root groups and SYSTEM_GROUPS by name, and users, every
-         service.<name>.user group, and MEMBER_USER_GROUPS for the member users.
+         service.<name>.user group, and MEMBER_USER_GROUPS for the member users,
+         and each role seed's group.
       5. POST each principal to each of its groups. 200 adds, 409 is
          already a member.
       6. GET each group's members back and require every principal present.
 
     Every exit prints "entitlements-members outcome: <code>", one of: seeded,
     already_member, group_missing, group_rejected, member_rejected,
-    verify_failed, too_many_user_groups, config_missing, service_timeout,
+    verify_failed, too_many_user_groups, too_many_role_seeds, config_missing, service_timeout,
     partition_record_timeout, auth_failed, unexpected_error, and
     writes the same line, with the failure detail, to the pod termination
     message so spi status can name the member and group that failed.
@@ -731,6 +734,8 @@ data:
     # other OSDU services define a further 7; 16 covers that known set with
     # headroom, and bounds REQUEST_BUDGET below.
     MAX_USER_GROUPS = 16
+    # Secret's three role identities hold three groups each, plus deploy's one seed.
+    MAX_ROLE_SEEDS = 12
     REQUIRED_ENV = ("PARTITION", "MEMBERS")
     # The Job's activeDeadlineSeconds must cover the worst case or the pod dies
     # before printing an outcome: each poll attempt costs WAIT_DELAY plus
@@ -738,11 +743,11 @@ data:
     # fifteen 30 s calls for the one member the CLI seeds (one listing, two
     # creates, then a write and a read per root group), and up to
     # MAX_USER_GROUPS plus len(MEMBER_USER_GROUPS) more write-and-read pairs
-    # plus a users write for the one member user, and a write-and-read pair for
-    # the one system group. The record wait and partition retries add at most
+    # plus a users write for the one member user, a write-and-read pair for
+    # the one system group, and one for each of up to MAX_ROLE_SEEDS role seeds. The record wait and partition retries add at most
     # PARTITION_WAIT plus one record attempt, one delay, and one more call.
     REQUEST_TIMEOUT = 30
-    REQUEST_BUDGET = 1620
+    REQUEST_BUDGET = 2340
     PARTITION_WAIT = 600
     PARTITION_RETRY_DELAY = 5.0
     INFO_ATTEMPTS = 30
@@ -810,11 +815,27 @@ data:
         system_groups = [
             g.strip() for g in os.environ.get("SYSTEM_GROUPS", "").split(",") if g.strip()
         ]
+        role_seeds = []
+        for pair in os.environ.get("ROLE_SEEDS", "").split(","):
+            if not pair.strip():
+                continue
+            principal, _, group = (part.strip() for part in pair.partition("="))
+            if not principal or not group:
+                outcome("config_missing", f"ROLE_SEEDS entry {pair.strip()!r} is not <principal>=<group>")
+                return 1
+            role_seeds.append((principal, group))
+        role_seeds = sorted(set(role_seeds))
         host = os.environ.get("ENTITLEMENTS_HOST", "http://entitlements.osdu.svc.cluster.local")
         base = f"{host}/api/entitlements/v2"
         print(f"Entitlements members for '{partition}': {', '.join(members)}")
         if member_users:
             print(f"Entitlements member users for '{partition}': {', '.join(member_users)}")
+        if len(role_seeds) > MAX_ROLE_SEEDS:
+            outcome(
+                "too_many_role_seeds",
+                f"{len(role_seeds)} role seeds exceed the {MAX_ROLE_SEEDS} the deadline budgets for",
+            )
+            return 1
 
         if not wait_for_status(
             f"{base}/info",
@@ -902,10 +923,19 @@ data:
             )
             return 1
 
+        absent_role = sorted({group for _, group in role_seeds if not emails.get(group)})
+        if absent_role:
+            outcome(
+                "group_missing",
+                f"role seed groups not visible to the owner: {', '.join(absent_role)}",
+            )
+            return 1
+
         user_groups = ["users"] + matched_groups + list(MEMBER_USER_GROUPS)
         seeds = [(member, name) for member in members for name in ROOT_GROUPS]
         seeds += [(member, name) for member in members for name in system_groups]
         seeds += [(member, name) for member in member_users for name in user_groups]
+        seeds += role_seeds
 
         added = False
         for member, name in seeds:

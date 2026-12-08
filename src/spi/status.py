@@ -447,8 +447,9 @@ def _read_expected_members_jobs() -> list[str]:
     if not members:
         return []
     users = [m for m in values.get("entitlementsMemberUsers") or [] if isinstance(m, str)]
+    seeds = [m for m in values.get("entitlementsRoleSeeds") or [] if isinstance(m, str)]
     return [
-        entitlements_members_job_name(p, members, users, i == 0)
+        entitlements_members_job_name(p, members, users, i == 0, seeds)
         for i, p in enumerate(values.get("partitions") or [])
     ]
 
