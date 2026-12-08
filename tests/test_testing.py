@@ -52,6 +52,9 @@ report = {
     "suite": args.suite,
     "error": None,
 }
+if "callers" in behavior:
+    report["contract"]["callers"] = behavior["callers"]
+report["seen_values"] = {name: os.environ.get(name) for name in behavior.get("echo", [])}
 if args.contract_only:
     pathlib.Path(args.report).write_text(json.dumps(report))
     sys.exit(0)
@@ -343,6 +346,50 @@ class TestPairedRun:
 
         assert "STRAY_EXPORT" not in seen["seen_env"]
         assert {"PATH", "RESOLVER_TOKEN", "RESOLVER_MEMBER_TOKEN", "HOST"} <= set(seen["seen_env"])
+
+    def test_a_bound_role_reaches_the_resolver_as_its_own_bearer(self, cluster, monkeypatch):
+        from spi import token
+
+        _machinery(
+            cluster["commit_tree"],
+            callers=["role:ADMIN:token", "token"],
+            echo=["RESOLVER_ROLE_ADMIN_TOKEN"],
+        )
+        facts = {"test_roles": {"partition": {"ADMIN": {"caller": "role", "client_id": "a"}}}}
+        monkeypatch.setattr(testing, "collect_facts", lambda: facts)
+        monkeypatch.setattr(
+            token,
+            "mint_token",
+            lambda *, role="": token.MintedToken(f"{role}-bearer", "", "a", "sa", "aud"),
+        )
+        seen: dict = {}
+        real = testing.resolve_suite
+
+        def spy(service, root, suite, facts, work, bearers, overrides, **kwargs):
+            report, env_file = real(service, root, suite, facts, work, bearers, overrides, **kwargs)
+            seen.update(json.loads((work / "report.json").read_text()))
+            return report, env_file
+
+        monkeypatch.setattr(testing, "resolve_suite", spy)
+
+        testing.run_suite("partition")
+
+        assert seen["seen_values"] == {"RESOLVER_ROLE_ADMIN_TOKEN": "partition:ADMIN-bearer"}
+
+    def test_a_descriptor_for_another_service_gets_no_role_bearer(self, cluster, monkeypatch):
+        from spi import token
+
+        _machinery(cluster["commit_tree"], service="legal", callers=["role:ADMIN:token"])
+        facts = {"test_roles": {"partition": {"ADMIN": {"caller": "role", "client_id": "a"}}}}
+        monkeypatch.setattr(testing, "collect_facts", lambda: facts)
+        minted: list = []
+        monkeypatch.setattr(token, "mint_token", lambda **kw: minted.append(kw))
+
+        with pytest.raises(SuiteNotRun) as exc:
+            testing.run_suite("partition")
+
+        assert exc.value.code == "descriptor_mismatch"
+        assert minted == []
 
     def test_a_branch_named_like_the_commit_is_refused(self, cluster, monkeypatch):
         monkeypatch.setattr(testing, "github_get", lambda path: {"sha": "f" * 40})
@@ -1042,6 +1089,64 @@ class TestMintBearers:
             testing.mint_bearers()
 
         assert (exc.value.code, exc.value.exit_code) == ("token_failed", 1)
+
+
+class TestMintRoleBearers:
+    FACTS = {
+        "test_roles": {
+            "secret": {
+                "PRIVILEGED_USER": {"caller": "deploy", "client_id": "d"},
+                "ADMIN": {"caller": "role", "client_id": "a"},
+                "OWNER_USER": {"caller": "role", "client_id": "o"},
+                "VIEWER": {"caller": "role", "client_id": ""},
+            }
+        }
+    }
+    CONTRACT = {
+        "callers": [
+            "role:ADMIN:token",
+            "role:PRIVILEGED_USER:token",
+            "role:VIEWER:token",
+            "token",
+        ]
+    }
+
+    @pytest.fixture
+    def minted(self, monkeypatch):
+        from spi import token
+
+        roles: list[str] = []
+
+        def mint(*, role=""):
+            roles.append(role)
+            return token.MintedToken(f"{role}-bearer", "", "id", "sa", "aud")
+
+        monkeypatch.setattr(token, "mint_token", mint)
+        return roles
+
+    def test_only_a_bound_role_with_an_identity_is_minted(self, minted):
+        bearers = testing.mint_role_bearers("secret", self.CONTRACT, self.FACTS)
+
+        assert bearers == {"RESOLVER_ROLE_ADMIN_TOKEN": "secret:ADMIN-bearer"}
+        assert minted == ["secret:ADMIN"]
+
+    def test_a_role_of_another_service_or_an_older_stack_mints_nothing(self, minted):
+        assert testing.mint_role_bearers("legal", self.CONTRACT, self.FACTS) == {}
+        assert testing.mint_role_bearers("secret", self.CONTRACT, {}) == {}
+        assert minted == []
+
+    def test_a_role_identity_that_fails_to_mint_refuses_the_run(self, monkeypatch):
+        from spi import token
+
+        def fail(**_):
+            raise token.TokenError("token exchange failed: HTTP 400")
+
+        monkeypatch.setattr(token, "mint_token", fail)
+
+        with pytest.raises(SuiteNotRun, match="RESOLVER_ROLE_ADMIN_TOKEN") as exc:
+            testing.mint_role_bearers("secret", self.CONTRACT, self.FACTS)
+
+        assert exc.value.code == "token_failed"
 
 
 class TestCommand:
