@@ -609,6 +609,11 @@ def resolve_suite(
         work / "report.json",
         (*secret_values(bearers, overrides), *held),
     )
+    _require_service(report, service)
+    return report, env_file
+
+
+def _require_service(report: Mapping, service: str) -> None:
     declared = report.get("service")
     if declared != service:
         raise SuiteNotRun(
@@ -616,7 +621,6 @@ def resolve_suite(
             f"the descriptor declares service {declared!r}, not {service!r}; "
             "point --source at the fork that builds it",
         )
-    return report, env_file
 
 
 def _engine_version(report: Mapping) -> tuple[int, ...]:
@@ -1161,6 +1165,7 @@ def _bind(
     bearers = mint_bearers()
 
     needs = suite_contract(root, suite, work)
+    _require_service(needs, service)
     bearers.update(mint_role_bearers(service, needs.get("contract") or {}, facts_body))
     paired = checkout is None
     engine = container_engine() if paired else "docker"

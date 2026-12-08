@@ -45,6 +45,7 @@ report = {
         "maven_arguments": ["verify"],
         "timeout_minutes": 5,
         "forwards": [target["name"] for target in forwards],
+        "callers": behavior.get("callers", []),
     },
     "key_vault": {"secret_names": behavior.get("secret_names", [])},
     "forwards": [],
@@ -343,6 +344,44 @@ class TestPairedRun:
 
         assert "STRAY_EXPORT" not in seen["seen_env"]
         assert {"PATH", "RESOLVER_TOKEN", "RESOLVER_MEMBER_TOKEN", "HOST"} <= set(seen["seen_env"])
+
+    def test_a_bound_role_reaches_the_resolver_as_its_own_bearer(self, cluster, monkeypatch):
+        from spi import token
+
+        _machinery(cluster["commit_tree"], callers=["role:ADMIN:token", "token"])
+        facts = {"test_roles": {"partition": {"ADMIN": {"caller": "role", "client_id": "a"}}}}
+        monkeypatch.setattr(testing, "collect_facts", lambda: facts)
+        monkeypatch.setattr(
+            token, "mint_token", lambda *, role="": token.MintedToken("r", "", "a", "sa", "aud")
+        )
+        seen: dict = {}
+        real = testing.resolve_suite
+
+        def spy(service, root, suite, facts, work, bearers, overrides, **kwargs):
+            report, env_file = real(service, root, suite, facts, work, bearers, overrides, **kwargs)
+            seen.update(json.loads((work / "report.json").read_text()))
+            return report, env_file
+
+        monkeypatch.setattr(testing, "resolve_suite", spy)
+
+        testing.run_suite("partition")
+
+        assert "RESOLVER_ROLE_ADMIN_TOKEN" in seen["seen_env"]
+
+    def test_a_descriptor_for_another_service_gets_no_role_bearer(self, cluster, monkeypatch):
+        from spi import token
+
+        _machinery(cluster["commit_tree"], service="legal", callers=["role:ADMIN:token"])
+        facts = {"test_roles": {"partition": {"ADMIN": {"caller": "role", "client_id": "a"}}}}
+        monkeypatch.setattr(testing, "collect_facts", lambda: facts)
+        minted: list = []
+        monkeypatch.setattr(token, "mint_token", lambda **kw: minted.append(kw))
+
+        with pytest.raises(SuiteNotRun) as exc:
+            testing.run_suite("partition")
+
+        assert exc.value.code == "descriptor_mismatch"
+        assert minted == []
 
     def test_a_branch_named_like_the_commit_is_refused(self, cluster, monkeypatch):
         monkeypatch.setattr(testing, "github_get", lambda path: {"sha": "f" * 40})

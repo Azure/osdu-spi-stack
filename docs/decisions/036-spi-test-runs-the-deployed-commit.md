@@ -75,7 +75,8 @@ Maven, checkout and report options do not apply to that target.
   not the named service refuses the run. Checkout mode is the only mode for
   such a service and the native-speed loop on arm64.
 - **Allowlisted environment.** The resolver process receives `PATH`, the
-  three `RESOLVER_*` bearers, and each `--set NAME=VALUE` override, nothing
+  three `RESOLVER_*` bearers, a `RESOLVER_ROLE_<ROLE>_TOKEN` for each role
+  identity the suite binds, and each `--set NAME=VALUE` override, nothing
   else, so a variable exported for another environment never wins over a
   fact. Native `mvn` receives the resolved map over a fixed base (`PATH`,
   `HOME`, `JAVA_HOME`, `MAVEN_OPTS`, `LANG`, `TMPDIR`). On Windows both also
@@ -88,7 +89,11 @@ Maven, checkout and report options do not apply to that target.
 - **The lane's callers.** The CLI mints the deploy, member, and no-access
   bearers through the path `spi token` uses, for `azure.token_audience`. An
   identity the environment does not provision leaves its variable unset, and
-  only a suite that binds it fails as env-not-ready, as in the lane.
+  only a suite that binds it fails as env-not-ready, as in the lane. For each
+  `role:<ROLE>:token` the contract-only pass lists in `contract.callers`, the
+  CLI mints that role identity's bearer (ADR-045) once the descriptor names
+  the service under test; a role the environment assigns to no identity stays
+  unset the same way.
 - **Secrets, as the lane reads them.** A contract-only pass of the resolver
   names the suite's Key Vault secrets. The CLI reads each with
   `az keyvault secret show` from the vault `spi info` publishes as
