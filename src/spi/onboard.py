@@ -1683,7 +1683,11 @@ def list_trust(target: Target) -> list[Row]:
             else:
                 rows.append(Row("azure", item, "drifted", f"trusts {_name(mirrored)}, not {repo}"))
         for mirrored in mirror_roster:
-            if mirrored.service and mirrored.well_formed and mirrored.service not in mirrored_by:
+            foreign = bool(owner) and bool(mirrored.service) and mirrored.service != owner
+            stray = (
+                mirrored.service and mirrored.well_formed and mirrored.service not in mirrored_by
+            )
+            if foreign or stray:
                 item = f"{credential_name(mirrored.service)} on {mirror_name}"
                 why = (
                     f"only {owner}'s fork may hold it"

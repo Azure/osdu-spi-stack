@@ -1940,3 +1940,22 @@ def test_load_target_names_only_the_role_identities_that_exist():
 
     assert onboard.published_role_identities({"test_roles": roles}) == (("secret", ROLE),)
     assert onboard.published_role_identities({}) == ()
+
+
+def test_list_flags_another_service_on_a_role_identity_whatever_its_subject(monkeypatch):
+    target = replace(TARGET, role_identities=(("secret", ROLE),))
+    secret = cred("secret", "Acme/osdu-spi-secret")
+    deployer = (cred("partition", REPO), secret)
+    foreign = cred("partition", REPO, subject="repo:Acme/osdu-spi-partition:ref:refs/heads/main")
+    monkeypatch.setattr(
+        onboard,
+        "read_roster",
+        lambda t: (secret, foreign) if t.identity_name == ROLE else deployer,
+    )
+    monkeypatch.setattr(onboard, "read_projection", lambda: onboard.roster_repos(deployer))
+
+    rows = {row.item: (row.state, row.detail) for row in onboard.list_trust(target)}
+
+    assert rows[f"fork-secret on {ROLE}"][0] == "correct"
+    assert rows[f"fork-partition on {ROLE}"][0] == "drifted"
+    assert "only secret's fork may hold it" in rows[f"fork-partition on {ROLE}"][1]
