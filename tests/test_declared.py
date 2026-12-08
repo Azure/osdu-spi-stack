@@ -281,19 +281,28 @@ class TestPlan:
         assert f"create fork-partition on {DEPLOYER}" not in commands(result)
         assert "already holds 20 federated credentials" in result.blocked[0]
 
-    def test_an_unreadable_github_blocks_only_the_write_it_would_need(self):
+    def test_an_unreadable_github_lets_a_mirror_copy_the_deployer_standing_subject(self):
         state = replace(
             everywhere(cred("partition", PARTITION), sources={"partition": "azure"}),
             no_access_roster=(),
         )
         unread = intent("partition", PARTITION, subject="", protection=None, unread="HTTP 403")
 
-        result = reconcile(state, unread)
+        result = reconcile(state, unread, lock=False)
 
-        assert result.actions == []
-        assert result.blocked == [f"partition from {PARTITION}: HTTP 403"]
-        # The deployer still trusts the repository, so the lock keeps naming it.
+        assert commands(result) == [f"create fork-partition on {NO_ACCESS}"]
+        assert result.actions[0].subject == credential_subject(PARTITION)
+        assert result.blocked == []
         assert result.trusted == {"partition": PARTITION}
+
+    def test_an_unreadable_github_blocks_a_fork_the_deployer_does_not_trust(self):
+        unread = intent("partition", PARTITION, subject="", protection=None, unread="HTTP 403")
+
+        result = reconcile(everywhere(), unread, lock=False)
+
+        assert [c for c in commands(result) if " on " in c] == []
+        assert result.blocked == [f"partition from {PARTITION}: HTTP 403"]
+        assert result.trusted == {}
 
     def test_a_fork_that_cannot_resolve_is_trusted_but_stays_on_its_recorded_source(self):
         unresolved = intent(
@@ -461,6 +470,16 @@ def test_a_role_identity_is_trusted_only_by_its_own_service_fork():
 
     writes = [c for c in commands(result) if c.endswith(f"on {ROLE}")]
     assert writes == [f"create fork-secret on {ROLE}"]
+
+
+def test_a_new_role_identity_copies_its_fork_subject_when_github_is_unreadable():
+    state = everywhere(cred("secret", SECRET), role_rosters={ROLE: ()})
+    unread = intent("secret", SECRET, subject="", protection=None, unread="gh cannot read it")
+
+    result = plan(ROLE_TARGET, owner(), (unread,), state, {"secret": SECRET}, lock=False)
+
+    assert [c for c in commands(result) if " on " in c] == [f"create fork-secret on {ROLE}"]
+    assert result.blocked == []
 
 
 def test_another_service_credential_on_a_role_identity_is_revoked():

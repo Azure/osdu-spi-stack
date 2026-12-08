@@ -242,6 +242,8 @@ def plan(
 
     # Without GitHub's answer, a credential that already names the repository is the subject.
     subjects: dict[str, str] = {}
+    # Forks whose mirrors may copy the deployer's standing subject without GitHub's answer.
+    copied: set[str] = set()
     for intent in intents:
         deployer = find_credential(state.roster, intent.service)
         standing = (
@@ -252,6 +254,8 @@ def plan(
         subjects[intent.service] = intent.subject or (
             deployer.subject if deployer and standing else ""
         )
+        if standing and not intent.subject:
+            copied.add(intent.service)
 
     def stale(cred: Credential) -> bool:
         """A declared service's credential that trusts something other than its declared fork."""
@@ -299,7 +303,7 @@ def plan(
 
     for intent in intents:
         subject = subjects[intent.service]
-        blocker = _write_blocker(intent, subject)
+        blocker = "" if intent.service in copied else _write_blocker(intent, subject)
         trusted, stranded = True, False
         for identity, roster in identities:
             if identity.owner and identity.owner != intent.service:
