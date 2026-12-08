@@ -45,6 +45,7 @@ from .console import console, display_result
 from .paths import INFRA_ROOT
 from .permissions import AKS_RBAC_CLUSTER_ADMIN_ROLE_ID
 from .shell import run_command
+from .test_roles import role_identities
 
 INFRA_MAIN_BICEP = INFRA_ROOT / "main.bicep"
 INFRA_AKS_BICEP = INFRA_ROOT / "aks.bicep"
@@ -717,6 +718,10 @@ def _build_bicep_params(
         "deployIdentityName": config.deploy_identity_name,
         "memberIdentityName": config.member_identity_name,
         "noAccessIdentityName": config.no_access_identity_name,
+        "roleIdentities": [
+            {"name": r.name, "serviceAccount": r.service_account}
+            for r in role_identities(config.cluster_name)
+        ],
         "clusterName": config.cluster_name,
         "externalDnsIdentityName": config.external_dns_identity_name,
         "keyVaultName": config.keyvault_name,
@@ -823,6 +828,11 @@ def _reshape_bicep_outputs(bicep_outputs: Dict[str, Any]) -> Dict[str, Any]:
         "member_identity_principal_id": bicep_outputs.get("memberIdentityPrincipalId", ""),
         "no_access_identity_client_id": bicep_outputs.get("noAccessIdentityClientId", ""),
         "no_access_identity_principal_id": bicep_outputs.get("noAccessIdentityPrincipalId", ""),
+        "role_identity_client_ids": {
+            str(r.get("name", "")): str(r.get("clientId", ""))
+            for r in bicep_outputs.get("roleIdentities") or []
+            if isinstance(r, dict) and r.get("name") and r.get("clientId")
+        },
         "identity_id": bicep_outputs.get("identityResourceId", ""),
         "keyvault_uri": bicep_outputs.get("keyvaultUri", ""),
         "keyvault_id": bicep_outputs.get("keyvaultId", ""),

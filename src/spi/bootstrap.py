@@ -25,6 +25,7 @@ from .templates import (
     spi_init_values_configmap,
     storage_class,
 )
+from .test_roles import ROLE_CLIENT_IDS_KEY, decode_client_ids, encode_client_ids, role_seeds
 
 STORAGE_CLASSES = ["pg-storageclass", "redis-storageclass", "es-storageclass"]
 ISTIO_REVISION_CONFIGMAP = "spi-cluster-config"
@@ -36,6 +37,7 @@ DEPLOY_IDENTITY_KEYS = (
     "DEPLOY_IDENTITY_PRINCIPAL_ID",
     "MEMBER_IDENTITY_CLIENT_ID",
     "NO_ACCESS_IDENTITY_CLIENT_ID",
+    ROLE_CLIENT_IDS_KEY,
     "AZURE_TENANT_ID",
     "AZURE_SUBSCRIPTION_ID",
     "AZURE_RESOURCE_GROUP",
@@ -48,11 +50,13 @@ def deploy_identity_facts(
     infra_outputs: dict, cluster_name: str, resource_group: str
 ) -> dict[str, str]:
     """The spi-cluster-config entries that describe the environment deploy identity."""
+    role_ids = infra_outputs.get("role_identity_client_ids") or {}
     return {
         "DEPLOY_IDENTITY_CLIENT_ID": infra_outputs.get("deploy_identity_client_id", ""),
         "DEPLOY_IDENTITY_PRINCIPAL_ID": infra_outputs.get("deploy_identity_principal_id", ""),
         "MEMBER_IDENTITY_CLIENT_ID": infra_outputs.get("member_identity_client_id", ""),
         "NO_ACCESS_IDENTITY_CLIENT_ID": infra_outputs.get("no_access_identity_client_id", ""),
+        ROLE_CLIENT_IDS_KEY: encode_client_ids(role_ids) if role_ids else "",
         "AZURE_TENANT_ID": infra_outputs.get("tenant_id", ""),
         "AZURE_SUBSCRIPTION_ID": infra_outputs.get("subscription_id", ""),
         "AZURE_RESOURCE_GROUP": resource_group,
@@ -237,6 +241,11 @@ def refresh_spi_init_values() -> None:
         cluster_cfg = read_cluster_config()
         client_id = cluster_cfg.get("DEPLOY_IDENTITY_CLIENT_ID", "")
         member_id = cluster_cfg.get("MEMBER_IDENTITY_CLIENT_ID", "")
+        seeds = role_seeds(
+            cluster_cfg.get("AKS_CLUSTER_NAME", ""),
+            client_id,
+            decode_client_ids(cluster_cfg.get(ROLE_CLIENT_IDS_KEY, "")),
+        )
         tenant_account = read_workload_identity_client_id()
     except ClusterConfigError as exc:
         console.print(f"[warning]{exc}; leaving {INIT_VALUES_CONFIGMAP} unchanged.[/warning]")
@@ -248,12 +257,13 @@ def refresh_spi_init_values() -> None:
     if (
         members == list(values.get("entitlementsMembers") or [])
         and member_users == list(values.get("entitlementsMemberUsers") or [])
+        and seeds == list(values.get("entitlementsRoleSeeds") or [])
         and tenant_account == (values.get("tenantServiceAccount") or "")
     ):
         return
     legal_tag = values.get("legalTag") or LEGAL_TAG_BASE
     yaml_content = spi_init_values_configmap(
-        partitions, members, legal_tag, member_users, tenant_account
+        partitions, members, legal_tag, member_users, tenant_account, seeds
     )
     display_yaml(yaml_content, f"ConfigMap: {INIT_VALUES_CONFIGMAP}")
     kubectl_apply_yaml(yaml_content, f"refresh {INIT_VALUES_CONFIGMAP} ConfigMap")

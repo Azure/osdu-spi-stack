@@ -33,6 +33,7 @@ from typing import Any, Optional
 from .bootstrap import read_cluster_config, read_init_values, read_workload_identity_client_id
 from .info import collect_endpoint, read_entitlements_domain
 from .templates import parse_init_values
+from .test_roles import ROLE_CLIENT_IDS_KEY, decode_client_ids
 
 ELEMENTARY_GROUP = "users"
 IMPERSONATION_GROUP = "users.datalake.impersonation"
@@ -92,6 +93,11 @@ def load_environment() -> Environment:
         read_workload_identity_client_id(): "workload identity",
         cluster_cfg.get("DEPLOY_IDENTITY_CLIENT_ID", ""): "deploy identity",
         cluster_cfg.get("MEMBER_IDENTITY_CLIENT_ID", ""): "member identity",
+        cluster_cfg.get("NO_ACCESS_IDENTITY_CLIENT_ID", ""): "no-access identity",
+        **{
+            client_id: "test role identity"
+            for client_id in decode_client_ids(cluster_cfg.get(ROLE_CLIENT_IDS_KEY, "")).values()
+        },
     }
     return Environment(
         base=base.rstrip("/"),
