@@ -125,12 +125,19 @@ class Target:
     # and no role; fork CI mints its non-admin and 401 callers from them.
     no_access_identity_name: str = ""
     member_identity_name: str = ""
+    # (service, identity name) of each role identity; only that service's fork may hold it.
+    role_identities: tuple[tuple[str, str], ...] = ()
+    # Set on a role identity's target: the one service it may trust.
+    owner: str = ""
 
     def no_access(self) -> Target:
         return replace(self, identity_name=self.no_access_identity_name)
 
     def member(self) -> Target:
         return replace(self, identity_name=self.member_identity_name)
+
+    def role(self, service: str, name: str) -> Target:
+        return replace(self, identity_name=name, owner=service)
 
     def az_scope(self) -> list[str]:
         scope = ["--identity-name", self.identity_name, "--resource-group", self.resource_group]
@@ -222,6 +229,8 @@ class State:
     values: dict[str, Optional[str]] = field(default_factory=dict)
     no_access_roster: tuple[Credential, ...] = ()
     member_roster: tuple[Credential, ...] = ()
+    # Identity name to roster, for each role identity the target names.
+    role_rosters: dict[str, tuple[Credential, ...]] = field(default_factory=dict)
     # Service to its spi-source-<service> tag value, azure or <owner>/<name>.
     sources: dict[str, str] = field(default_factory=dict)
     source_projection: dict[str, str] = field(default_factory=dict)
@@ -447,6 +456,7 @@ def load_target() -> Target:
         resource_group=identity.get("resource_group", ""),
         no_access_identity_name=f"{cluster}-noaccess" if cluster else "",
         member_identity_name=f"{cluster}-member" if cluster else "",
+        role_identities=published_role_identities(info),
         values={
             CLIENT_ID_SECRET: identity.get("client_id", ""),
             "AZURE_TENANT_ID": identity.get("tenant_id", ""),
@@ -454,6 +464,22 @@ def load_target() -> Target:
             "SPI_STACK_RESOURCE_GROUP": identity.get("resource_group", ""),
             "SPI_STACK_CLUSTER": cluster,
         },
+    )
+
+
+def published_role_identities(info: dict) -> tuple[tuple[str, str], ...]:
+    """(service, identity) for each role identity ``spi info`` reports as created."""
+
+    roles = info.get("test_roles") or {}
+    return tuple(
+        (service, str(entry.get("identity", "")))
+        for service, entries in sorted(roles.items())
+        if isinstance(entries, dict)
+        for _role, entry in sorted(entries.items())
+        if isinstance(entry, dict)
+        and entry.get("caller") == "role"
+        and entry.get("identity")
+        and entry.get("client_id")
     )
 
 
@@ -520,6 +546,13 @@ def read_no_access_roster(target: Target) -> tuple[Credential, ...]:
 
 def read_member_roster(target: Target) -> tuple[Credential, ...]:
     return _read_mirror_roster(target.member(), "Member")
+
+
+def read_role_rosters(target: Target) -> dict[str, tuple[Credential, ...]]:
+    return {
+        name: _read_mirror_roster(target.role(service, name), "Role")
+        for service, name in target.role_identities
+    }
 
 
 def resolve_repository(spec: str) -> str:
@@ -833,6 +866,7 @@ def observe(
         roster=read_roster(target) if roster is None else roster,
         no_access_roster=read_no_access_roster(target),
         member_roster=read_member_roster(target),
+        role_rosters=read_role_rosters(target),
         projection=read_projection(),
         protection=read_protection(repo) if repo else None,
         values=read_values(repo, org) if repo and values else {},
@@ -1128,7 +1162,7 @@ def plan_rows(plan: Plan, *, stamped: bool = False) -> list[Row]:
         )
     rows.extend(
         credential_row(plan, target, roster)
-        for target, roster in identity_rosters(plan.target, plan.state)
+        for target, roster in identity_rosters(plan.target, plan.state, plan.service)
     )
     rows.append(source_row(plan))
     rows.append(projection_row(desired_projection(plan), plan.state.projection))
@@ -1147,7 +1181,7 @@ def plan_steps(plan: Plan) -> list[Step]:
     if plan.remove:
         record = source_step(plan)
         steps.extend([record] if record else [])
-        for target, roster in identity_rosters(plan.target, plan.state):
+        for target, roster in identity_rosters(plan.target, plan.state, plan.service):
             revoke = revoke_step(target, plan.service, roster)
             steps.extend([revoke] if revoke else [])
     else:
@@ -1158,7 +1192,7 @@ def plan_steps(plan: Plan) -> list[Step]:
         # Trust never precedes the rules; without --skip-repo the steps above establish them.
         if plan.blocked:
             return steps
-        for target, roster in identity_rosters(plan.target, plan.state):
+        for target, roster in identity_rosters(plan.target, plan.state, plan.service):
             trust = credential_step(target, plan.service, plan.repo, plan.subject, roster)
             steps.extend([trust] if trust else [])
         record = source_step(plan)
@@ -1176,14 +1210,22 @@ def plan_steps(plan: Plan) -> list[Step]:
     return steps
 
 
-def identity_rosters(target: Target, state: State) -> list[tuple[Target, tuple[Credential, ...]]]:
-    """The deployer first, then the member and no-access identities the target names."""
+def identity_rosters(
+    target: Target, state: State, service: Optional[str] = None
+) -> list[tuple[Target, tuple[Credential, ...]]]:
+    """The deployer first, then the member, no-access, and role identities the target names.
+
+    With ``service``, a role identity is included only when it is that service's.
+    """
 
     pairs = [(target, state.roster)]
     if target.member_identity_name:
         pairs.append((target.member(), state.member_roster))
     if target.no_access_identity_name:
         pairs.append((target.no_access(), state.no_access_roster))
+    for owner, name in target.role_identities:
+        if service is None or service == owner:
+            pairs.append((target.role(owner, name), state.role_rosters.get(name, ())))
     return pairs
 
 
@@ -1209,7 +1251,7 @@ def refuse(plan: Plan) -> None:
                 f"{plan.repo} already backs {cred.service or cred.name}; one repository "
                 "backs one service. Remove that credential first."
             )
-    for target, roster in identity_rosters(plan.target, plan.state):
+    for target, roster in identity_rosters(plan.target, plan.state, plan.service):
         if find_credential(roster, plan.service) is None and len(roster) >= MAX_CREDENTIALS:
             raise OnboardError(
                 f"{target.identity_name} already holds {MAX_CREDENTIALS} federated "
@@ -1526,7 +1568,7 @@ def apply_plan(plan: Plan) -> list[Row]:
         service, repo = plan.service, plan.repo
         if not plan.remove and not read_protection(repo).satisfied:
             raise _unprotected(repo)
-        for target, _ in identity_rosters(plan.target, plan.state):
+        for target, _ in identity_rosters(plan.target, plan.state, service):
             if plan.remove:
                 write_credential(target, lambda roster, t=target: revoke_step(t, service, roster))
             else:
@@ -1613,12 +1655,15 @@ def list_trust(target: Target) -> list[Row]:
                 )
             )
     mirrors = [
-        (target.member_identity_name, read_member_roster),
-        (target.no_access_identity_name, read_no_access_roster),
+        (target.member_identity_name, "", read_member_roster),
+        (target.no_access_identity_name, "", read_no_access_roster),
+    ] + [
+        (name, owner, lambda t, o=owner, n=name: _read_mirror_roster(t.role(o, n), "Role"))
+        for owner, name in target.role_identities
     ]
     # A mirror carries the deployer's subject verbatim, so the comparison needs no GitHub.
     deployers = {c.service: c for c in roster if c.service and c.well_formed}
-    for mirror_name, read_mirror in mirrors:
+    for mirror_name, owner, read_mirror in mirrors:
         if not mirror_name:
             continue
         try:
@@ -1626,7 +1671,8 @@ def list_trust(target: Target) -> list[Row]:
         except OnboardError as exc:
             rows.append(Row("azure", mirror_name, "missing", str(exc)))
             continue
-        for service, deployer in sorted(deployers.items()):
+        mirrored_by = {k: v for k, v in deployers.items() if not owner or k == owner}
+        for service, deployer in sorted(mirrored_by.items()):
             item = f"{credential_name(service)} on {mirror_name}"
             repo = trusted.get(service) or deployer.subject
             mirrored = find_credential(mirror_roster, service)
@@ -1637,16 +1683,18 @@ def list_trust(target: Target) -> list[Row]:
             else:
                 rows.append(Row("azure", item, "drifted", f"trusts {_name(mirrored)}, not {repo}"))
         for mirrored in mirror_roster:
-            if mirrored.service and mirrored.well_formed and mirrored.service not in deployers:
+            foreign = bool(owner) and bool(mirrored.service) and mirrored.service != owner
+            stray = (
+                mirrored.service and mirrored.well_formed and mirrored.service not in mirrored_by
+            )
+            if foreign or stray:
                 item = f"{credential_name(mirrored.service)} on {mirror_name}"
-                rows.append(
-                    Row(
-                        "azure",
-                        item,
-                        "drifted",
-                        f"trusts {_name(mirrored)}; {target.identity_name} does not",
-                    )
+                why = (
+                    f"only {owner}'s fork may hold it"
+                    if foreign
+                    else f"{target.identity_name} does not"
                 )
+                rows.append(Row("azure", item, "drifted", f"trusts {_name(mirrored)}; {why}"))
     subscription = target.values.get("AZURE_SUBSCRIPTION_ID", "")
     sources = read_source_tags(target.resource_group, subscription)
     rows.extend(source_rows(trusted, sources, read_source_projection()))
