@@ -1097,11 +1097,19 @@ class TestMintRoleBearers:
             "secret": {
                 "PRIVILEGED_USER": {"caller": "deploy", "client_id": "d"},
                 "ADMIN": {"caller": "role", "client_id": "a"},
+                "OWNER_USER": {"caller": "role", "client_id": "o"},
                 "VIEWER": {"caller": "role", "client_id": ""},
             }
         }
     }
-    CONTRACT = {"callers": ["role:ADMIN:token", "role:VIEWER:token", "token"]}
+    CONTRACT = {
+        "callers": [
+            "role:ADMIN:token",
+            "role:PRIVILEGED_USER:token",
+            "role:VIEWER:token",
+            "token",
+        ]
+    }
 
     @pytest.fixture
     def minted(self, monkeypatch):
