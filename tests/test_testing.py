@@ -1044,6 +1044,56 @@ class TestMintBearers:
         assert (exc.value.code, exc.value.exit_code) == ("token_failed", 1)
 
 
+class TestMintRoleBearers:
+    FACTS = {
+        "test_roles": {
+            "secret": {
+                "PRIVILEGED_USER": {"caller": "deploy", "client_id": "d"},
+                "ADMIN": {"caller": "role", "client_id": "a"},
+                "VIEWER": {"caller": "role", "client_id": ""},
+            }
+        }
+    }
+    CONTRACT = {"callers": ["role:ADMIN:token", "role:VIEWER:token", "token"]}
+
+    @pytest.fixture
+    def minted(self, monkeypatch):
+        from spi import token
+
+        roles: list[str] = []
+
+        def mint(*, role=""):
+            roles.append(role)
+            return token.MintedToken(f"{role}-bearer", "", "id", "sa", "aud")
+
+        monkeypatch.setattr(token, "mint_token", mint)
+        return roles
+
+    def test_only_a_bound_role_with_an_identity_is_minted(self, minted):
+        bearers = testing.mint_role_bearers("secret", self.CONTRACT, self.FACTS)
+
+        assert bearers == {"RESOLVER_ROLE_ADMIN_TOKEN": "secret:ADMIN-bearer"}
+        assert minted == ["secret:ADMIN"]
+
+    def test_a_role_of_another_service_or_an_older_stack_mints_nothing(self, minted):
+        assert testing.mint_role_bearers("legal", self.CONTRACT, self.FACTS) == {}
+        assert testing.mint_role_bearers("secret", self.CONTRACT, {}) == {}
+        assert minted == []
+
+    def test_a_role_identity_that_fails_to_mint_refuses_the_run(self, monkeypatch):
+        from spi import token
+
+        def fail(**_):
+            raise token.TokenError("token exchange failed: HTTP 400")
+
+        monkeypatch.setattr(token, "mint_token", fail)
+
+        with pytest.raises(SuiteNotRun, match="RESOLVER_ROLE_ADMIN_TOKEN") as exc:
+            testing.mint_role_bearers("secret", self.CONTRACT, self.FACTS)
+
+        assert exc.value.code == "token_failed"
+
+
 class TestCommand:
     @pytest.mark.parametrize(
         ("raised", "outcome", "exit_code"),

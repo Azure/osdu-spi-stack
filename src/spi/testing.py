@@ -99,6 +99,7 @@ BEARERS = (
     ("member", "RESOLVER_MEMBER_TOKEN"),
     ("no_access", "RESOLVER_NO_ACCESS_TOKEN"),
 )
+ROLE_TOKEN_SOURCE_RE = re.compile(r"^role:([A-Z][A-Z0-9_]{0,62}):token$")
 MAVEN_BASE_ENV = ("PATH", "HOME", "JAVA_HOME", "MAVEN_OPTS", "LANG", "TMPDIR")
 # What any Windows process needs to start, and where mvn.cmd finds the user profile.
 WINDOWS_PROCESS_ENV = ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP")
@@ -472,6 +473,37 @@ def mint_bearers() -> dict[str, str]:
             continue
         try:
             bearers[variable] = mint_token(caller=caller).access_token
+        except (ClusterConfigError, TokenError) as exc:
+            raise SuiteNotRun("token_failed", f"could not mint {variable}: {exc}") from exc
+    return bearers
+
+
+def mint_role_bearers(service: str, contract: Mapping, facts: Mapping) -> dict[str, str]:
+    """A bearer for each role identity the suite binds, named the way the resolver reads it.
+
+    A role the environment does not assign to an identity stays unset, so the
+    resolver reports its binding as not ready.
+    """
+
+    from .bootstrap import ClusterConfigError
+    from .token import TokenError, mint_token
+
+    roles = ((facts.get("test_roles") or {}).get(service)) or {}
+    bearers: dict[str, str] = {}
+    for source in contract.get("callers") or ():
+        match = ROLE_TOKEN_SOURCE_RE.fullmatch(str(source))
+        if not match:
+            continue
+        role = match.group(1)
+        variable = f"RESOLVER_ROLE_{role}_TOKEN"
+        entry = roles.get(role) or {}
+        if entry.get("caller") != "role" or not entry.get("client_id"):
+            console.print(
+                f"  [warning]{variable} stays unset: no {service} {role} identity[/warning]"
+            )
+            continue
+        try:
+            bearers[variable] = mint_token(role=f"{service}:{role}").access_token
         except (ClusterConfigError, TokenError) as exc:
             raise SuiteNotRun("token_failed", f"could not mint {variable}: {exc}") from exc
     return bearers
@@ -1129,6 +1161,7 @@ def _bind(
     bearers = mint_bearers()
 
     needs = suite_contract(root, suite, work)
+    bearers.update(mint_role_bearers(service, needs.get("contract") or {}, facts_body))
     paired = checkout is None
     engine = container_engine() if paired else "docker"
     host = "localhost"
