@@ -45,7 +45,6 @@ report = {
         "maven_arguments": ["verify"],
         "timeout_minutes": 5,
         "forwards": [target["name"] for target in forwards],
-        "callers": behavior.get("callers", []),
     },
     "key_vault": {"secret_names": behavior.get("secret_names", [])},
     "forwards": [],
@@ -53,6 +52,9 @@ report = {
     "suite": args.suite,
     "error": None,
 }
+if "callers" in behavior:
+    report["contract"]["callers"] = behavior["callers"]
+report["seen_values"] = {name: os.environ.get(name) for name in behavior.get("echo", [])}
 if args.contract_only:
     pathlib.Path(args.report).write_text(json.dumps(report))
     sys.exit(0)
@@ -348,11 +350,17 @@ class TestPairedRun:
     def test_a_bound_role_reaches_the_resolver_as_its_own_bearer(self, cluster, monkeypatch):
         from spi import token
 
-        _machinery(cluster["commit_tree"], callers=["role:ADMIN:token", "token"])
+        _machinery(
+            cluster["commit_tree"],
+            callers=["role:ADMIN:token", "token"],
+            echo=["RESOLVER_ROLE_ADMIN_TOKEN"],
+        )
         facts = {"test_roles": {"partition": {"ADMIN": {"caller": "role", "client_id": "a"}}}}
         monkeypatch.setattr(testing, "collect_facts", lambda: facts)
         monkeypatch.setattr(
-            token, "mint_token", lambda *, role="": token.MintedToken("r", "", "a", "sa", "aud")
+            token,
+            "mint_token",
+            lambda *, role="": token.MintedToken(f"{role}-bearer", "", "a", "sa", "aud"),
         )
         seen: dict = {}
         real = testing.resolve_suite
@@ -366,7 +374,7 @@ class TestPairedRun:
 
         testing.run_suite("partition")
 
-        assert "RESOLVER_ROLE_ADMIN_TOKEN" in seen["seen_env"]
+        assert seen["seen_values"] == {"RESOLVER_ROLE_ADMIN_TOKEN": "partition:ADMIN-bearer"}
 
     def test_a_descriptor_for_another_service_gets_no_role_bearer(self, cluster, monkeypatch):
         from spi import token
