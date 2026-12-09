@@ -89,6 +89,8 @@ class Intent:
     unread: str = ""
     # Why the fork's image cannot become canonical now; set only when the tag must move to it.
     unresolvable: str = ""
+    # GitHub showed no repository at all, as with a private fork the token cannot read.
+    hidden: bool = False
 
 
 @dataclass(frozen=True)
@@ -181,13 +183,18 @@ def read_intent(fork: ForkDeclaration, state: State, named: dict[str, str]) -> I
     names it stands, and only a write that needs the missing answer is blocked.
     """
 
-    repo, subject, protection, unread = fork.repo, "", None, ""
+    repo, subject, protection, unread, hidden = fork.repo, "", None, "", False
     try:
         repo = resolve_repository(fork.repo)
-        subject = read_subject(repo)
-        protection = read_protection(repo)
     except OnboardError as exc:
-        unread = str(exc)
+        unread, hidden = str(exc), True
+    else:
+        try:
+            subject = read_subject(repo)
+            protection = read_protection(repo)
+        except OnboardError as exc:
+            unread = str(exc)
+    if unread:
         known = named.get(fork.service, "")
         repo = known if known.lower() == repo.lower() else repo
     follows_fork = fork.canonical_source == FORK_SOURCE
@@ -197,7 +204,9 @@ def read_intent(fork: ForkDeclaration, state: State, named: dict[str, str]) -> I
             check_promotion(fork.service, repo)
         except OnboardError as exc:
             unresolvable = str(exc)
-    return Intent(fork.service, repo, follows_fork, subject, protection, unread, unresolvable)
+    return Intent(
+        fork.service, repo, follows_fork, subject, protection, unread, unresolvable, hidden
+    )
 
 
 def _write_blocker(intent: Intent, subject: str) -> str:
@@ -242,6 +251,8 @@ def plan(
 
     # Without GitHub's answer, a credential that already names the repository is the subject.
     subjects: dict[str, str] = {}
+    # Hidden forks whose mirrors may copy the deployer's standing subject.
+    copied: set[str] = set()
     for intent in intents:
         deployer = find_credential(state.roster, intent.service)
         standing = (
@@ -252,6 +263,8 @@ def plan(
         subjects[intent.service] = intent.subject or (
             deployer.subject if deployer and standing else ""
         )
+        if standing and intent.hidden:
+            copied.add(intent.service)
 
     def stale(cred: Credential) -> bool:
         """A declared service's credential that trusts something other than its declared fork."""
@@ -299,7 +312,8 @@ def plan(
 
     for intent in intents:
         subject = subjects[intent.service]
-        blocker = _write_blocker(intent, subject)
+        unverified = _write_blocker(intent, subject)
+        blocker = "" if intent.service in copied else unverified
         trusted, stranded = True, False
         for identity, roster in identities:
             if identity.owner and identity.owner != intent.service:
@@ -317,6 +331,9 @@ def plan(
                 rows.append(Row("azure", item, "missing", f"declares {intent.repo}"))
             else:
                 rows.append(Row("azure", item, "drifted", existing.subject))
+            if not blocker and identity is target:
+                # Only mirrors copy; the deployer's own write still needs GitHub's answer.
+                blocker = unverified
             holding = kept[identity.identity_name]
             taken = next(
                 (c for c in holding if c.issuer == GITHUB_ISSUER and c.subject == subject), None

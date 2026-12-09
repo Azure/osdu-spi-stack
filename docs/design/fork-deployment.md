@@ -370,10 +370,14 @@ its stale credential is still revoked, a tag naming a fork returns to
 each one. A replaced repository therefore never keeps its trust while its
 successor waits. When GitHub cannot report a repository's subject, a
 credential that already names the repository stands as `unverified`, and
-only an entry that needs a write is refused. The reads involved need no
-token on a public fork; a private fork needs `GH_TOKEN` able to read its
-Actions settings. The command
-does not create a fork's `spi-stack` environment or stamp its five values;
+an entry that needs a write is refused. One exception: when GitHub shows
+no repository at all, as with a private fork the token cannot read, and the
+deploy identity already trusts it, the member and no-access identities and
+the service's own role identities copy the subject of deploy's credential.
+The fork can already mint deploy's token, which can add any id to any
+group. The reads involved need no token on a public fork; a private fork
+needs `GH_TOKEN` able to read its Actions settings. The command does not
+create a fork's `spi-stack` environment or stamp its five values;
 `spi onboard <service> --write` remains the step that sets up the repository
 side. On an undeclared environment it changes nothing and exits 0.
 
