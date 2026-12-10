@@ -940,7 +940,13 @@ class TestDeploySizing:
         ):
             monkeypatch.setattr(deploy, name, lambda *a, **k: {})
         monkeypatch.setattr(
-            deploy, "get_or_create_seed", lambda: {"elastic_password": "", "redis_password": ""}
+            deploy,
+            "get_or_create_seed",
+            lambda: {
+                "elastic_password": "",
+                "redis_password": "",
+                "register_subscriber_secret": "",
+            },
         )
         monkeypatch.setattr(deploy, "ensure_namespaces", lambda: calls.append("cluster write"))
         monkeypatch.setattr(deploy, "check_storage", lambda values: calls.append(("check", values)))
