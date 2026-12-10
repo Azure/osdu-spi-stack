@@ -2,46 +2,58 @@
 
 ## Context
 
-Each service's image comes from GHCR, published by the repository its canonical source names (ADR-033) under a moving `main-snapshot` tag and per-commit `sha-<12>` tags. Two operational realities sit underneath that:
+Each service image comes from GHCR, published by the repository its canonical source names (ADR-033) under a moving `main-snapshot` tag and per-commit `sha-<12>` tags. Two operational realities sit underneath that model:
 
-1. **Tag churn.** Tags move and versions get pruned. A chart that names a moving tag rotates silently, and one that names a `sha-*` tag breaks once retention deletes it.
-2. **Cluster drift over a long-lived deploy.** Without a pin, two `spi up` runs on different days against `main` install different images. Reproducing a bug becomes a moving target.
+- **Tag churn.** Tags move and versions get pruned. A chart that names a moving tag rotates silently, while one that names a `sha-*` tag breaks once retention deletes it.
+- **Cluster drift over a long-lived deploy.** Without a pin, two `spi up` runs on different days against `main` install different images, making bug reproduction a moving target.
 
-The simple options both fail. Pinning images inside each service's `HelmRelease.values` ties chart edits to image bumps and produces noisy Git diffs every refresh. Letting Flux follow `latest` is the inverse failure mode: every reconcile risks a silent service rotation mid-test.
+The simple options both fail. Pinning images inside each service's `HelmRelease.values` couples chart edits to image bumps and creates noisy Git diffs on every refresh. Letting Flux follow `latest` creates the inverse failure mode: every reconcile risks a silent service rotation mid-test.
 
-ADR-004 (a local Helm chart per service) and ADR-009 (Flux for in-cluster reconciliation) both provide natural seams to inject pinned values without editing per-service manifests.
+ADR-004 (a local Helm chart per service) and ADR-009 (Flux for in-cluster reconciliation) provide natural seams to inject pinned values without editing per-service manifests.
 
 ## Decision
 
-Resolve OSDU images into a single `osdu-image-lock` ConfigMap in `osdu-flux`, and have each service and schema-load Kustomization consume that ConfigMap via Flux `postBuild.substituteFrom`. The image lock is generated, not committed. A first `spi up` resolves the set; a re-run against a cluster that holds a lock preserves it, pins included, and only an explicit `--refresh-images` (on `up` or `reconcile`) moves the canonical entries. A service the lock has no entry for, one a newer stack added to `IMAGE_REGISTRY`, is resolved and added by `spi up` and `spi reconcile` without that flag; existing entries, pins, and `IMAGE_RESOLVED_AT` stay as they are. Schema and schema-load resolve only as a pair, so a lock holding one without the other is refused until `--refresh-images`. Pins move one service's deployed image through their own recorded flow.
+Resolve OSDU images into one `osdu-image-lock` ConfigMap in `osdu-flux`, and have each service and schema-load Kustomization consume that ConfigMap via Flux `postBuild.substituteFrom`. The image lock is generated, not committed.
 
-Shape:
+- **Initial and repeated deploys.** A first `spi up` resolves the full set. A re-run against a cluster holding a lock preserves existing entries and pins; only an explicit `--refresh-images` (on `up` or `reconcile`) moves canonical entries.
+- **New services added to `IMAGE_REGISTRY`.** When a newer stack adds a service the lock lacks, `spi up` and `spi reconcile` resolve and add it without `--refresh-images`. Existing entries, pins, and `IMAGE_RESOLVED_AT` stay unchanged.
+- **Schema pair integrity.** Schema and schema-load resolve only as a pair, so a lock holding one without the other is refused until `--refresh-images`. Pins move one service's deployed image through their own recorded flow.
 
-- `src/spi/images.py` resolves each service in `IMAGE_REGISTRY` from its canonical-source policy (ADR-033), not from repository trust. `spi up` loads that policy from the reviewed declaration or retained RG source tags before image resolution; standing-cluster refresh reads its projection, the lock's `spi-stack.osdu.dev/canonical-sources` annotation. Each service resolves the GHCR `main` image of its Azure repository, or of its recorded mirror: the digest `main-snapshot` names, recorded under the `sha-<12>` tag of the `main` commit that built it. The schema-load image is the loader built from the same schema commit and fails fast when that loader is absent.
-- The lock is applied during K8s bootstrap before Flux reconciles. Keys are uppercase service names: `PARTITION_IMAGE`, `PARTITION_IMAGE_TAG`, `PARTITION_IMAGE_DIGEST`, etc.
-- Service Kustomizations under `software/stacks/osdu/profiles/core/` reference the ConfigMap with `spec.postBuild.substituteFrom`, so `${PARTITION_IMAGE}` in a YAML expands at apply time. Service Helm chart values stay generic; the lock holds the pin.
-- The digest keys are load-bearing: the `osdu-spi-service` chart accepts `image.digest` and renders `repository@digest` when it is set, `repository:tag` otherwise, and service YAMLs pass `${<SERVICE>_IMAGE_DIGEST}`. An entry without a digest falls back to its tag, so a lock written before digests joined still renders. The schema-load Job is a raw manifest that cannot branch on an empty key, so the lock also carries a composed `SCHEMA_LOAD_IMAGE_REF` (`repository@digest` when a digest is recorded, `repository:tag` otherwise) and the Job consumes that single substitution.
-- `spi reconcile --refresh-images` re-resolves and re-applies the ConfigMap, then reconciles the service Kustomizations and `spi-osdu-schema-load` before `spi-osdu-reference`.
-- The schema-load Job is included in the live lock. Because a completed Kubernetes Job cannot be updated in place, its Flux Kustomization uses `force: true` so a changed image tag replaces the Job and re-runs the loader.
-- Which repository a service's canonical image comes from is environment state (ADR-033), not a field in CLI code, and it reaches only the resolution path in `src/spi/images.py` and the pin flow's provenance checks; the lock, the substitution seam, and the refresh and pin semantics hold whichever repository a service follows.
+### Canonical resolution
+
+- **Policy-driven source selection.** `src/spi/images.py` resolves each service in `IMAGE_REGISTRY` from its canonical-source policy (ADR-033), not from repository trust. `spi up` loads that policy from the reviewed declaration or retained RG source tags before image resolution. Standing-cluster refresh reads its projection from the lock's `spi-stack.osdu.dev/canonical-sources` annotation.
+- **Digest and tag pairing.** Each service resolves the GHCR `main` image of its Azure repository or recorded mirror: the digest `main-snapshot` names, recorded under the `sha-<12>` tag of the `main` commit that built it. The schema-load image is the loader built from the same schema commit and fails fast when absent.
+- **Environment-owned scope.** Which repository a service follows is environment state (ADR-033), not a field in CLI code. It reaches only the resolution path in `src/spi/images.py` and the pin flow's provenance checks. The lock, substitution seam, refresh semantics, and pin semantics hold regardless of repository.
+
+### Lock ConfigMap and Flux substitution
+
+- **Bootstrap keys.** The CLI applies `osdu-image-lock` during K8s bootstrap before Flux reconciles. Keys use uppercase service names: `PARTITION_IMAGE`, `PARTITION_IMAGE_TAG`, `PARTITION_IMAGE_DIGEST`, and so on.
+- **Generic chart values.** Service Kustomizations under `software/stacks/osdu/profiles/core/` reference `osdu-image-lock` via `spec.postBuild.substituteFrom`, expanding `${PARTITION_IMAGE}` at apply time. Helm chart values stay generic while the lock holds the pin.
+- **Load-bearing digests.** The `osdu-spi-service` chart accepts `image.digest` and renders `repository@digest` when set or `repository:tag` otherwise. Service YAMLs pass `${<SERVICE>_IMAGE_DIGEST}`. An entry without a digest falls back to its tag so locks written before digests joined still render.
+- **Schema-load Job substitution.** The schema-load Job is a raw manifest and cannot branch on an empty key. The lock therefore carries a composed `SCHEMA_LOAD_IMAGE_REF` (`repository@digest` when a digest is recorded, `repository:tag` otherwise) that the Job consumes as a single substitution. Because a completed Kubernetes Job cannot update in place, its Flux Kustomization sets `force: true` so a changed image tag replaces the Job and re-runs the loader.
+- **Ordered refresh.** `spi reconcile --refresh-images` re-resolves and re-applies the ConfigMap, then reconciles the service Kustomizations and `spi-osdu-schema-load` before `spi-osdu-reference`.
 
 ### Per-service pins
 
-Validating a change requires running the exact image it built, on a live cluster, before it merges. Because the lock is the single substitution source and is CLI-owned, pins ride the lock rather than Flux: `spi service pin <service> --image <repository>@<digest>` (a fork-built GHCR digest) or `--source <checkout>` (a local build pushed to the environment's registry) overwrites the service's lock keys and records provenance plus the canonical image in a lock annotation. `spi service reset` restores the canonical entries exactly; `spi service list` shows active pins. Both lock re-render paths (`spi reconcile --refresh-images` and a re-run `spi up --refresh-images`) re-assert active pins, digest and created-at included, and name them, so a refresh cannot silently revert a pin or blank its metadata. Fork CI deploys ride the same annotation as digest pins marked ephemeral (ADR-031).
+Validating a change requires running the exact image it built on a live cluster before merge. Because the lock is the single substitution source and is CLI-owned, pins ride the lock rather than Flux:
 
-Rejected:
+- **Applying pins.** `spi service pin <service> --image <repository>@<digest>` pins a fork-built GHCR digest, and `--source <checkout>` pins a local build pushed to the environment's registry. Both overwrite the service's lock keys and record provenance plus the canonical image in a lock annotation. Fork CI deploys ride the same annotation as digest pins marked ephemeral (ADR-031).
+- **Inspecting and clearing pins.** `spi service list` shows active pins, and `spi service reset` restores the canonical entries exactly.
+- **Refresh preservation.** Both lock re-render paths (`spi reconcile --refresh-images` and a re-run `spi up --refresh-images`) re-assert active pins, including digest and created-at metadata, and name them in output. A refresh cannot silently revert a pin or blank its metadata.
 
-- **Pin tags inside each service's `HelmRelease.values`.** Every image refresh is N service-file edits. Noisy Git diffs and easy to skew across services.
-- **Follow `latest` and rely on `reconcileStrategy: Revision`.** Works for production GitOps but is the exact "surprise upgrade" failure mode ADR-014 was written to avoid.
-- **Commit a static `osdu-image-lock.yaml`.** Reproducible and reviewable in Git, but refreshes still require N Git edits and the file goes stale between deploys.
-- **A Helm post-renderer or Kustomize patch chain.** Moves the pin from a flat ConfigMap to template logic the operator has to debug at render time. The flat ConfigMap is debuggable with `kubectl get cm osdu-image-lock -o yaml`.
-- **Pins via a suspended Kustomization and a patched HelmRelease.** Freezes every sibling service under the same owner and leaves drift correction off.
+### Rejected alternatives
+
+- **Rejected: pin tags inside each service's `HelmRelease.values`.** Keeps versions right beside each service manifest, but every image refresh requires N service-file edits, produces noisy Git diffs, and risks skew across services.
+- **Rejected: follow `latest` and rely on `reconcileStrategy: Revision`.** Fits production GitOps freshness, but produces the exact silent-upgrade failure mode ADR-014 prevents.
+- **Rejected: commit a static `osdu-image-lock.yaml`.** Reproducible and reviewable in Git, but refreshes still require N Git edits and the file goes stale between deploys.
+- **Rejected: use a Helm post-renderer or Kustomize patch chain.** Avoids a separate ConfigMap resource, but moves pins into render-time template logic; a flat ConfigMap is inspectable with `kubectl get cm osdu-image-lock -o yaml`.
+- **Rejected: pin via a suspended Kustomization and a patched HelmRelease.** Needs no lock annotation protocol, but freezes every sibling service under the same owner and turns off drift correction.
 
 ## Consequences
 
-- A `spi up` deploys exactly one resolved image set. The set is reproducible from the ConfigMap; `spi info` surfaces the lock's resolution timestamp and per-service tags.
-- Canonical refreshes are deliberate, not ambient. `--refresh-images` is the supported path; nothing else moves the canonical entries (pins move a single service through their own flow), and a re-run `spi up` or `spi reconcile` without it leaves every existing entry as it stands, adding only services the lock lacks.
-- Adding a new OSDU service to the stack is one entry in `IMAGE_REGISTRY` plus one service YAML that consumes `${SERVICE_IMAGE}`. No template changes, and a standing cluster gains the entry on its next `spi up` or `spi reconcile`.
-- The image lock depends on GHCR being reachable from the CLI host. `spi check` covers tool prerequisites and Azure permissions; registry reachability surfaces as a hard error during K8s bootstrap.
-- Adding a one-shot image to the live lock requires its Kustomization to tolerate immutable resource updates, for example `force: true` on Jobs whose Pod templates include lock substitutions.
+- Each `spi up` deploys one resolved image set, reproducible from the ConfigMap. `spi info` surfaces the lock's resolution timestamp and per-service tags.
+- Canonical refreshes are explicit, not ambient. Only `--refresh-images` moves canonical entries (pins move a single service through their own flow). Re-running `spi up` or `spi reconcile` without `--refresh-images` leaves existing entries intact and adds only services the lock lacks.
+- Adding a new OSDU service to the stack takes one entry in `IMAGE_REGISTRY` plus one service YAML consuming `${SERVICE_IMAGE}`. No template changes are needed, and a standing cluster gains the entry on its next `spi up` or `spi reconcile`.
+- Image resolution requires GHCR reachability from the CLI host. `spi check` covers tool prerequisites and Azure permissions; registry reachability surfaces as a hard error during K8s bootstrap.
+- Any one-shot image added to the live lock needs a Kustomization that tolerates immutable resource updates, such as `force: true` on Jobs whose Pod templates include lock substitutions.
 - Validation uses only digest-identified images, and pin state is declared on the cluster in the lock annotation.
