@@ -51,15 +51,27 @@ it is not yet backed. Nothing rests on best practice or belief.
 
 - Say a thing once. Not prose, then a bold restatement, then a summary line.
   Nothing ends with a recap, a maxim, or a call to action.
+- Write for one-pass comprehension. Aim for one main idea per sentence; split
+  clause-stacked sentences (roughly 35+ words) instead of chaining three
+  conditions with commas and semicolons. Concise means no filler, not
+  telegraphic compression.
+- Break up walls of text. When a paragraph or bullet grows past ~80-100 words
+  (common after in-place amendments), promote it into a `###` subsection with
+  short bullets or a table.
+- Layer complex decisions. Lead `## Decision` with the core ruling, then group
+  detailed mechanics under `###` subsections so a reader can separate the main
+  design from edge-case guards.
 - Prose argues; bullets enumerate; tables carry fixed row sets with identical
-  column semantics. A causal chain never rides in a bulleted list.
+  column semantics (such as exit codes, state machines, mode matrices, and
+  schema keys). A causal chain never rides in a single giant bullet.
 - The bold-label bullet is the standard compound form:
   `- **Tag churn.** Tags get pruned. A chart that names a SHA tag...`
   The label is a noun phrase or short claim, never a sentence duplicating what
   follows.
 - Headings are noun phrases or short declarative claims ("Resolution is
   deterministic"), never questions. No H4 or deeper.
-- No em dashes. Colons, commas, semicolons, and parentheses carry the load.
+- No em dashes or en dashes. Colons, commas, semicolons, and parentheses carry
+  the load.
 - Code blocks hold real artifacts (commands that run, YAML that ships), not
   illustrative pseudo-code.
 - Do not explain standard tooling (Helm, Flux, Bicep, ADRs themselves) to the
@@ -130,6 +142,7 @@ Reject a page that:
 8. Uses banned words or em dashes.
 9. (ADRs) Contains a status, date, or amendment note, or rejects only strawman alternatives.
 10. (Design docs) Re-justifies a decision an ADR already owns.
+11. Packs unrelated mechanics or multi-step conditions into wall-of-text bullets or clause-stacked sentences instead of `###` subsections, short sentences, or tables.
 
 A mechanical first pass:
 
