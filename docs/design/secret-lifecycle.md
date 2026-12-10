@@ -93,6 +93,7 @@ After activating Flux, `deploy.py` writes:
 | `redis-hostname`, `redis-password` | In-cluster hostname and the seed's Redis password |
 | `{p}-elastic-endpoint`, `{p}-elastic-username`, `{p}-elastic-password` | Shared Elasticsearch endpoint, `elastic` username, and seed password |
 | `tbl-storage-endpoint` | Common Storage account name from Bicep outputs |
+| `register-subscriber-secret` | The seed's register subscriber secret, for register's acceptance suite |
 
 All values are known before middleware readiness. The CLI does not read
 operator-generated passwords after startup. It retries the first write for a

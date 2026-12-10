@@ -1,11 +1,13 @@
 """Register's subscriber secret is seeded per environment and handed to register as a Secret."""
 
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
 import yaml
 
-from spi import secrets
+from spi import deploy, secrets
+from spi.config import Config
 
 SERVICES = Path(__file__).resolve().parent.parent / "software" / "stacks" / "osdu" / "services"
 UPSTREAM_DEFAULT = "395f1b05e95171d7c0dde0b19fd6cf"
@@ -55,3 +57,22 @@ def test_register_reads_the_seeded_value():
     env = {e["name"]: e for e in release["spec"]["values"]["env"]}
     ref = env["SUBSCRIBER_SECRET"]["valueFrom"]["secretKeyRef"]
     assert ref == {"name": "register-subscriber-secret", "key": "SUBSCRIBER_SECRET"}
+
+
+def test_the_acceptance_suite_can_read_the_seeded_value_from_key_vault():
+    written = {}
+
+    def fake_run(cmd, **_):
+        written[cmd[cmd.index("--name") + 1]] = cmd[cmd.index("--value") + 1]
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    with patch.object(deploy, "run_process", fake_run):
+        deploy._write_keyvault_bootstrap_secrets(
+            config=Config(env="dev1", data_partitions=["opendes"]),
+            keyvault_name="kv",
+            storage_account_name="sa",
+            elastic_password="e",
+            redis_password="r",
+            register_subscriber_secret="0a1b2c",
+        )
+    assert written["register-subscriber-secret"] == "0a1b2c"

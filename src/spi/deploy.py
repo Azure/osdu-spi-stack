@@ -361,6 +361,7 @@ def _write_keyvault_bootstrap_secrets(
     storage_account_name: str,
     elastic_password: str,
     redis_password: str,
+    register_subscriber_secret: str,
 ) -> None:
     """Write the secrets OSDU services read at startup.
 
@@ -379,6 +380,8 @@ def _write_keyvault_bootstrap_secrets(
         ("tbl-storage-endpoint", tbl_endpoint),
         ("redis-hostname", redis_hostname),
         ("redis-password", redis_password),
+        # Read by register's acceptance suite, which signs subscriptions with the service's value.
+        ("register-subscriber-secret", register_subscriber_secret),
     ]
     for p in config.data_partitions:
         secrets_to_write.extend(
@@ -746,6 +749,7 @@ def deploy_azure(
         storage_account_name=infra_outputs.get("common_storage_name", ""),
         elastic_password=seed["elastic_password"],
         redis_password=seed["redis_password"],
+        register_subscriber_secret=seed["register_subscriber_secret"],
     )
 
     _finalize_gitops_source(config)
