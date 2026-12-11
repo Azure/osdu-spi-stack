@@ -76,3 +76,9 @@ def test_the_acceptance_suite_can_read_the_seeded_value_from_key_vault():
             register_subscriber_secret="0a1b2c",
         )
     assert written["register-subscriber-secret"] == "0a1b2c"
+
+
+def test_register_serves_the_test_state_listener():
+    release = yaml.safe_load((SERVICES / "register.yaml").read_text())
+    env = {e["name"]: e for e in release["spec"]["values"]["env"]}
+    assert env["TEST_STATE_ENDPOINT_ACTIVE"]["value"] == "true"
