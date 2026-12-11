@@ -78,6 +78,9 @@ spec:
         value: "true"
       - name: AZURE_EVENTGRID_ENABLED
         value: "false"
+      # Notification's acceptance suite pushes to /test-state and reads the delivery count back.
+      - name: TEST_STATE_ENDPOINT_ACTIVE
+        value: "true"
       - name: SUBSCRIBER_SECRET
         valueFrom:
           secretKeyRef:
