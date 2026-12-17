@@ -678,10 +678,11 @@ data:
       1. Wait for entitlements /info to return 200, then for the partition
          record to exist. Any later call that a replica answers with 403
          "Invalid data partition id" is retried, since each replica's partition
-         cache converges on its own. The record wait and those retries share
-         PARTITION_WAIT seconds across the run.
+         cache converges on its own. The record wait, those retries, and the
+         wait in step 2 share PARTITION_WAIT seconds across the run.
       2. GET /groups as the owner; the email domain is whatever entitlements
-         was deployed with. With member users, refuse before any write when
+         was deployed with. Read it again while a system group is absent: on an
+         upgrade entitlements-init may still be creating it. With member users, refuse before any write when
          the listing carries more than MAX_USER_GROUPS service.<name>.user
          groups or lacks one of MEMBER_USER_GROUPS, or when ROLE_SEEDS holds
          more than MAX_ROLE_SEEDS pairs or names a group the listing lacks.
@@ -744,10 +745,11 @@ data:
     # creates, then a write and a read per root group), and up to
     # MAX_USER_GROUPS plus len(MEMBER_USER_GROUPS) more write-and-read pairs
     # plus a users write for the one member user, a write-and-read pair for
-    # the one system group, and one for each of up to MAX_ROLE_SEEDS role seeds. The record wait and partition retries add at most
+    # each of the two system groups, and one for each of up to MAX_ROLE_SEEDS
+    # role seeds. The record wait, partition retries, and system group wait add at most
     # PARTITION_WAIT plus one record attempt, one delay, and one more call.
     REQUEST_TIMEOUT = 30
-    REQUEST_BUDGET = 2340
+    REQUEST_BUDGET = 2400
     PARTITION_WAIT = 600
     PARTITION_RETRY_DELAY = 5.0
     INFO_ATTEMPTS = 30
@@ -772,8 +774,15 @@ data:
             pass
 
 
-    def request(url: str, headers: dict, method: str = "GET", body: dict | None = None):
+    def wait_remains() -> bool:
+        """Whether PARTITION_WAIT, counted from the first retry, has time left."""
         global partition_deadline
+        if partition_deadline is None:
+            partition_deadline = time.monotonic() + partition_wait
+        return time.monotonic() < partition_deadline
+
+
+    def request(url: str, headers: dict, method: str = "GET", body: dict | None = None):
         data = json.dumps(body).encode() if body is not None else None
         while True:
             req = urllib.request.Request(url, data=data, method=method, headers=headers)
@@ -785,9 +794,7 @@ data:
             print(f"  {method} {url} -> {code}")
             if code != 403 or "Invalid data partition id" not in payload:
                 return code, payload
-            if partition_deadline is None:
-                partition_deadline = time.monotonic() + partition_wait
-            if time.monotonic() >= partition_deadline:
+            if not wait_remains():
                 return code, payload
             print("  Partition is not visible to this entitlements replica yet; retrying...")
             time.sleep(PARTITION_RETRY_DELAY)
@@ -863,15 +870,20 @@ data:
             "data-partition-id": partition,
         }
 
-        code, payload = request(f"{base}/groups", headers)
-        if code != 200:
-            print(payload)
-            outcome("group_missing", f"GET /groups returned {code} for the owner")
-            return 1
-        emails = {}
-        for group in parse(payload).get("groups") or []:
-            if isinstance(group, dict) and group.get("name"):
-                emails[group["name"]] = group.get("email", "")
+        while True:
+            code, payload = request(f"{base}/groups", headers)
+            if code != 200:
+                print(payload)
+                outcome("group_missing", f"GET /groups returned {code} for the owner")
+                return 1
+            emails = {}
+            for group in parse(payload).get("groups") or []:
+                if isinstance(group, dict) and group.get("name"):
+                    emails[group["name"]] = group.get("email", "")
+            if all(emails.get(name) for name in system_groups) or not wait_remains():
+                break
+            print("  A system group does not exist yet; retrying...")
+            time.sleep(PARTITION_RETRY_DELAY)
         matched_groups = sorted(n for n in emails if MEMBER_USER_GROUP_RE.match(n))
         if member_users and len(matched_groups) > MAX_USER_GROUPS:
             outcome(

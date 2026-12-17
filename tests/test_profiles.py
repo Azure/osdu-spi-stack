@@ -309,6 +309,16 @@ def test_init_release_timeouts_outlast_the_job_deadline(component, deadline_key)
     assert _minutes(item["spec"]["timeout"]) * 60 > max(helm)
 
 
+def test_entitlements_init_deadline_fits_the_init_release_timeout():
+    values = yaml.safe_load(
+        (REPO_ROOT / "software" / "charts" / "osdu-spi-init" / "values.yaml").read_text()
+    )
+    release = yaml.safe_load((STACKS / "init" / "release.yaml").read_text(encoding="utf-8"))
+
+    helm = [_minutes(release["spec"][phase]["timeout"]) * 60 for phase in ("install", "upgrade")]
+    assert min(helm) > values["entitlementsInitActiveDeadlineSeconds"]
+
+
 # helm-controller's defaults when a HelmRelease sets neither field.
 FLUX_HELM_TIMEOUT = "5m"
 HELM_PHASES = ("install", "upgrade")
