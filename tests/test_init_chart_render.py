@@ -298,16 +298,32 @@ def _env(job: dict) -> dict:
 
 def test_system_groups_are_created_only_in_the_primary_partition():
     """The system database lives in the first partition, so only its
-    entitlements-init creates the editors group; that Job renders under a new
+    entitlements-init creates the system groups; that Job renders under a new
     name so a standing environment reruns it, and the others keep theirs."""
     partitions = ["opendes", "second"]
     init = _jobs(_render(partitions, _MEMBERS), "entitlements-init")
     old_init = _jobs(_render(partitions, {**_MEMBERS, "systemGroups": "null"}), "entitlements-init")
 
-    assert _env(init[0])["SYSTEM_GROUPS"] == "service.system-schema-service.editors"
+    assert _env(init[0])["SYSTEM_GROUPS"].split(",") == [
+        "service.system-schema-service.editors",
+        "service.workflow.system-admin",
+    ]
     assert "SYSTEM_GROUPS" not in _env(init[1])
     assert init[0]["metadata"]["name"] != old_init[0]["metadata"]["name"]
     assert init[1]["metadata"]["name"] == old_init[1]["metadata"]["name"]
+
+
+@pytest.mark.parametrize("service", ["schema", "workflow"])
+def test_system_group_checks_read_the_partition_that_holds_the_groups(service):
+    """entitlements-init creates the system groups in the primary partition, so
+    each service that checks one must be pointed at that partition."""
+    release = REPO_ROOT / "software" / "stacks" / "osdu" / "services" / f"{service}.yaml"
+    env = yaml.safe_load(release.read_text(encoding="utf-8"))["spec"]["values"]["env"]
+    refs = {entry["name"]: entry.get("valueFrom") for entry in env}
+
+    assert refs["AZURE_SYSTEM_AUTHORIZATIONPARTITION"] == {
+        "configMapKeyRef": {"name": "osdu-config", "key": "PRIMARY_PARTITION"}
+    }
 
 
 def test_members_jobs_rerun_when_a_partition_gains_or_loses_the_primary_role():

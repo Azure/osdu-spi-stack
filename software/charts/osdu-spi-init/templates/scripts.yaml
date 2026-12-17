@@ -744,10 +744,11 @@ data:
     # creates, then a write and a read per root group), and up to
     # MAX_USER_GROUPS plus len(MEMBER_USER_GROUPS) more write-and-read pairs
     # plus a users write for the one member user, a write-and-read pair for
-    # the one system group, and one for each of up to MAX_ROLE_SEEDS role seeds. The record wait and partition retries add at most
+    # each of the two system groups, and one for each of up to MAX_ROLE_SEEDS
+    # role seeds. The record wait and partition retries add at most
     # PARTITION_WAIT plus one record attempt, one delay, and one more call.
     REQUEST_TIMEOUT = 30
-    REQUEST_BUDGET = 2340
+    REQUEST_BUDGET = 2400
     PARTITION_WAIT = 600
     PARTITION_RETRY_DELAY = 5.0
     INFO_ATTEMPTS = 30

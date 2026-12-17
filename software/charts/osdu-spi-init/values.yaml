@@ -45,17 +45,18 @@ entitlementsRoleSeeds: []
 # -- Groups that guard writes to the system database, which only the primary
 #    (first) partition hosts. entitlements-init creates them in that partition
 #    as the OSDU identity, which makes it their OWNER, and entitlements-members
-#    adds each member to them. Schema reads its editors group from the
+#    adds each member to them. Schema and Workflow each check their group in the
 #    partition osdu-config names as PRIMARY_PARTITION. A change here also needs
 #    a membersGeneration bump, since the members Job name does not cover it.
 systemGroups:
   - service.system-schema-service.editors
+  - service.workflow.system-admin
 
 # -- Bumped when entitlements-members seeds something new or its Job spec
 #    changes, so an environment whose member list is unchanged still renders
 #    a fresh Job rather than patching an immutable one. Must equal
 #    ENTITLEMENTS_MEMBERS_GENERATION in the CLI, which computes the Job name.
-membersGeneration: 6
+membersGeneration: 7
 
 # -- Namespace where the Jobs run; the CLI bootstrap creates
 #    workload-identity-sa here.
@@ -101,8 +102,8 @@ activeDeadlineSeconds: 600
 legalActiveDeadlineSeconds: 3600
 
 # -- activeDeadlineSeconds for the members Jobs. init_members.py's worst case
-#    is 3192 s; test_members_deadline_covers_its_wait_budget recomputes it.
-membersActiveDeadlineSeconds: 3240
+#    is 3252 s; test_members_deadline_covers_its_wait_budget recomputes it.
+membersActiveDeadlineSeconds: 3300
 
 # -- The scripts treat 409 as success, so a retried failure is a real error.
 backoffLimit: 2
