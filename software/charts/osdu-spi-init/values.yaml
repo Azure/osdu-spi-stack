@@ -97,6 +97,12 @@ resources:
 # -- activeDeadlineSeconds for the core Jobs, a few HTTP POSTs.
 activeDeadlineSeconds: 600
 
+# -- activeDeadlineSeconds for the entitlements-init Jobs. init_entitlements.py's
+#    worst case is 839 s with two systemGroups;
+#    test_entitlements_init_deadline_covers_the_record_wait_and_the_retries
+#    recomputes it.
+entitlementsInitActiveDeadlineSeconds: 840
+
 # -- activeDeadlineSeconds for the legal Jobs. init_legal.py's worst case is
 #    3420 s; test_legal_init_deadline_covers_its_wait_budget recomputes it.
 legalActiveDeadlineSeconds: 3600

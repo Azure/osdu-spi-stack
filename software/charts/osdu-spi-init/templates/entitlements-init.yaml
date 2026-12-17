@@ -10,7 +10,7 @@ you may not use this file except in compliance with the License.
 {{- $partition := .partition }}
 {{- $systemGroups := .systemGroups -}}
 backoffLimit: {{ $root.Values.backoffLimit }}
-activeDeadlineSeconds: {{ $root.Values.activeDeadlineSeconds }}
+activeDeadlineSeconds: {{ $root.Values.entitlementsInitActiveDeadlineSeconds }}
 {{ include "osdu-spi-init.podFailurePolicy" $root }}
 template:
   metadata:

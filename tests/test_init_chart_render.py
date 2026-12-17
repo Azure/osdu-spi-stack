@@ -472,7 +472,14 @@ def test_job_names_follow_their_spec():
     the members Job keeps the name the CLI computes, so a change to its spec
     needs a membersGeneration bump instead."""
     base = _render(["opendes"], _MEMBERS)
-    changed = _render(["opendes"], {**_MEMBERS, "activeDeadlineSeconds": "601"})
+    changed = _render(
+        ["opendes"],
+        {
+            **_MEMBERS,
+            "activeDeadlineSeconds": "601",
+            "entitlementsInitActiveDeadlineSeconds": "841",
+        },
+    )
     legal = _render(["opendes"], {**_MEMBERS, "legalActiveDeadlineSeconds": "3601"})
 
     def name(docs: list[dict], component: str) -> str:
@@ -516,10 +523,13 @@ def test_legal_init_deadline_covers_its_wait_budget(init_scripts):
 
 def test_entitlements_init_deadline_covers_the_record_wait_and_the_retries(init_scripts):
     """A full record wait must leave the same pod room to outlast a replica's
-    cached miss, and for a request in flight when the retries end."""
+    cached miss, for a request in flight when the retries end, and for one
+    request per system group after it."""
     const = _script_constants(init_scripts["init_entitlements.py"])
     pod_start = 20
     overrun = 2.0 + 5.0  # wait_for_partition's default delay and timeout
+    job = _jobs(_render(["opendes"]), "entitlements-init")[0]
+    requests = 1 + len(_env(job)["SYSTEM_GROUPS"].split(","))
     budget = (
         pod_start
         + const["PARTITION_RECORD_BY"]
@@ -527,9 +537,8 @@ def test_entitlements_init_deadline_covers_the_record_wait_and_the_retries(init_
         + overrun
         + const["STALE_REPLICA_WAIT"]
         + const["RETRY_DELAY"]
-        + const["REQUEST_TIMEOUT"]
+        + requests * const["REQUEST_TIMEOUT"]
     )
-    job = _jobs(_render(["opendes"]), "entitlements-init")[0]
     assert job["spec"]["activeDeadlineSeconds"] >= budget
     assert const["STALE_REPLICA_WAIT"] > 300
 
