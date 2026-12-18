@@ -290,6 +290,9 @@ def test_members_job_name_keeps_the_legacy_seed_without_member_users():
     assert entitlements_members_job_name("opendes", members, primary=True) == expected
 
 
+_SYSTEM_GROUPS = ("service.system-schema-service.editors", "service.workflow.system-admin")
+
+
 def _env(job: dict) -> dict:
     return {
         e["name"]: e.get("value") for e in job["spec"]["template"]["spec"]["containers"][0]["env"]
@@ -298,16 +301,29 @@ def _env(job: dict) -> dict:
 
 def test_system_groups_are_created_only_in_the_primary_partition():
     """The system database lives in the first partition, so only its
-    entitlements-init creates the editors group; that Job renders under a new
+    entitlements-init creates the system groups; that Job renders under a new
     name so a standing environment reruns it, and the others keep theirs."""
     partitions = ["opendes", "second"]
     init = _jobs(_render(partitions, _MEMBERS), "entitlements-init")
     old_init = _jobs(_render(partitions, {**_MEMBERS, "systemGroups": "null"}), "entitlements-init")
 
-    assert _env(init[0])["SYSTEM_GROUPS"] == "service.system-schema-service.editors"
+    assert tuple(_env(init[0])["SYSTEM_GROUPS"].split(",")) == _SYSTEM_GROUPS
     assert "SYSTEM_GROUPS" not in _env(init[1])
     assert init[0]["metadata"]["name"] != old_init[0]["metadata"]["name"]
     assert init[1]["metadata"]["name"] == old_init[1]["metadata"]["name"]
+
+
+@pytest.mark.parametrize("service", ["schema", "workflow"])
+def test_system_group_checks_read_the_partition_that_holds_the_groups(service):
+    """entitlements-init creates the system groups in the primary partition, so
+    each service that checks one must be pointed at that partition."""
+    release = REPO_ROOT / "software" / "stacks" / "osdu" / "services" / f"{service}.yaml"
+    env = yaml.safe_load(release.read_text(encoding="utf-8"))["spec"]["values"]["env"]
+    refs = {entry["name"]: entry.get("valueFrom") for entry in env}
+
+    assert refs["AZURE_SYSTEM_AUTHORIZATIONPARTITION"] == {
+        "configMapKeyRef": {"name": "osdu-config", "key": "PRIMARY_PARTITION"}
+    }
 
 
 def test_members_jobs_rerun_when_a_partition_gains_or_loses_the_primary_role():
@@ -456,7 +472,14 @@ def test_job_names_follow_their_spec():
     the members Job keeps the name the CLI computes, so a change to its spec
     needs a membersGeneration bump instead."""
     base = _render(["opendes"], _MEMBERS)
-    changed = _render(["opendes"], {**_MEMBERS, "activeDeadlineSeconds": "601"})
+    changed = _render(
+        ["opendes"],
+        {
+            **_MEMBERS,
+            "activeDeadlineSeconds": "601",
+            "entitlementsInitActiveDeadlineSeconds": "841",
+        },
+    )
     legal = _render(["opendes"], {**_MEMBERS, "legalActiveDeadlineSeconds": "3601"})
 
     def name(docs: list[dict], component: str) -> str:
@@ -500,10 +523,13 @@ def test_legal_init_deadline_covers_its_wait_budget(init_scripts):
 
 def test_entitlements_init_deadline_covers_the_record_wait_and_the_retries(init_scripts):
     """A full record wait must leave the same pod room to outlast a replica's
-    cached miss, and for a request in flight when the retries end."""
+    cached miss, for a request in flight when the retries end, and for one
+    request per system group after it."""
     const = _script_constants(init_scripts["init_entitlements.py"])
     pod_start = 20
     overrun = 2.0 + 5.0  # wait_for_partition's default delay and timeout
+    job = _jobs(_render(["opendes"]), "entitlements-init")[0]
+    requests = 1 + len(_env(job)["SYSTEM_GROUPS"].split(","))
     budget = (
         pod_start
         + const["PARTITION_RECORD_BY"]
@@ -511,9 +537,8 @@ def test_entitlements_init_deadline_covers_the_record_wait_and_the_retries(init_
         + overrun
         + const["STALE_REPLICA_WAIT"]
         + const["RETRY_DELAY"]
-        + const["REQUEST_TIMEOUT"]
+        + requests * const["REQUEST_TIMEOUT"]
     )
-    job = _jobs(_render(["opendes"]), "entitlements-init")[0]
     assert job["spec"]["activeDeadlineSeconds"] >= budget
     assert const["STALE_REPLICA_WAIT"] > 300
 
@@ -796,7 +821,7 @@ def test_entitlements_init_creates_the_system_groups_after_provisioning(
     init_scripts, monkeypatch, group_code, exit_code
 ):
     monkeypatch.setenv("PARTITION", "opendes")
-    monkeypatch.setenv("SYSTEM_GROUPS", "service.system-schema-service.editors")
+    monkeypatch.setenv("SYSTEM_GROUPS", ",".join(_SYSTEM_GROUPS))
     auth = types.ModuleType("auth")
     setattr(auth, "get_token", lambda: "test-token")
     wait = types.ModuleType("wait")
@@ -822,12 +847,13 @@ def test_entitlements_init_creates_the_system_groups_after_provisioning(
 
     main = cast(Callable[[], int], namespace["main"])
     assert main() == exit_code
-    assert [req.full_url.rsplit("/", 1)[1] for req in requests] == [
-        "tenant-provisioning",
-        "groups",
-    ]
-    assert json.loads(requests[1].data)["name"] == "service.system-schema-service.editors"
-    assert requests[1].headers["Data-partition-id"] == "opendes"
+    provision, *creates = requests
+    assert provision.full_url.endswith("/tenant-provisioning")
+    assert all(req.full_url.endswith("/groups") for req in creates)
+    # A refused create stops the Job at the first group.
+    expected = _SYSTEM_GROUPS if exit_code == 0 else _SYSTEM_GROUPS[:1]
+    assert tuple(json.loads(req.data)["name"] for req in creates) == expected
+    assert all(req.headers["Data-partition-id"] == "opendes" for req in creates)
 
 
 # --- init_members.py execution harness ---------------------------------------
@@ -855,12 +881,12 @@ _USER_GROUPS = {
     "service.legal.user": "service.legal.user@opendes.dataservices.energy",
     "service.storage.admin": "service.storage.admin@opendes.dataservices.energy",
 }
-_SYSTEM_GROUP = "service.system-schema-service.editors"
+_SYSTEM_GROUP = _SYSTEM_GROUPS[-1]
 _ALL_GROUPS = {
     **_GROUPS,
     **_CREATED_GROUPS,
     **_USER_GROUPS,
-    _SYSTEM_GROUP: f"{_SYSTEM_GROUP}@opendes.dataservices.energy",
+    **{name: f"{name}@opendes.dataservices.energy" for name in _SYSTEM_GROUPS},
 }
 
 
@@ -981,18 +1007,37 @@ def test_members_seeds_member_users_into_the_user_groups_and_storage_admin_only(
 
 
 def test_members_seeds_members_alone_into_the_system_groups(init_scripts, monkeypatch, capsys):
-    monkeypatch.setenv("SYSTEM_GROUPS", _SYSTEM_GROUP)
+    monkeypatch.setenv("SYSTEM_GROUPS", ",".join(_SYSTEM_GROUPS))
     result = _run_members(init_scripts, monkeypatch, capsys, member_users="member-client-id")
 
     assert result.exit_code == 0
-    system = [p for p in result.routed("post") if f"/groups/{_ALL_GROUPS[_SYSTEM_GROUP]}/" in p.url]
-    assert [json.loads(p.body)["email"] for p in system] == ["deployer-client-id"]
+    for name in _SYSTEM_GROUPS:
+        posts = [p for p in result.routed("post") if f"/groups/{_ALL_GROUPS[name]}/" in p.url]
+        assert [json.loads(p.body)["email"] for p in posts] == ["deployer-client-id"], name
+
+
+def test_members_waits_for_a_system_group_the_init_job_has_yet_to_create(
+    init_scripts, monkeypatch, capsys
+):
+    monkeypatch.setenv("SYSTEM_GROUPS", ",".join(_SYSTEM_GROUPS))
+    before = _groups_listing(tuple(n for n in _ALL_GROUPS if n != _SYSTEM_GROUP))
+    listings = iter([before, before, _groups_listing()])
+
+    result = _run_members(
+        init_scripts,
+        monkeypatch,
+        capsys,
+        groups=lambda url: _FakeResponse(200, next(listings)),
+    )
+
+    assert result.exit_code == 0, result.stdout
+    assert len(result.sleeps) == 2
 
 
 def test_members_fails_before_any_write_when_a_system_group_is_missing(
     init_scripts, monkeypatch, capsys
 ):
-    monkeypatch.setenv("SYSTEM_GROUPS", _SYSTEM_GROUP)
+    monkeypatch.setenv("SYSTEM_GROUPS", ",".join(_SYSTEM_GROUPS))
     names = tuple(n for n in _ALL_GROUPS if n != _SYSTEM_GROUP)
     result = _run_members(
         init_scripts, monkeypatch, capsys, groups=_responds(200, _groups_listing(names))
@@ -1004,6 +1049,8 @@ def test_members_fails_before_any_write_when_a_system_group_is_missing(
         f"owner: {_SYSTEM_GROUP}; deployer-client-id not seeded"
     )
     assert result.routed("post") == []
+    const = _script_constants(init_scripts["init_members.py"])
+    assert sum(result.sleeps) == const["PARTITION_WAIT"]
 
 
 def test_members_adds_each_role_seed_to_its_one_group(init_scripts, monkeypatch, capsys):

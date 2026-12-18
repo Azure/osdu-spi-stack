@@ -67,6 +67,13 @@ spec:
         value: osdu-db
       - name: COSMOSDB_SYSTEM_DATABASE
         value: osdu-system-db
+      # System-workflow writes authorize against service.workflow.system-admin
+      # here, the group the osdu-spi-init chart creates in the primary partition.
+      - name: AZURE_SYSTEM_AUTHORIZATIONPARTITION
+        valueFrom:
+          configMapKeyRef:
+            name: osdu-config
+            key: PRIMARY_PARTITION
       - name: AZURE_STORAGE_ENABLE_HTTPS
         value: "true"
       - name: AUTHORIZEAPI
