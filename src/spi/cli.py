@@ -23,7 +23,7 @@ import sys
 from enum import Enum
 from functools import partial
 from pathlib import Path
-from typing import Any, Collection, Dict, List, NoReturn, Optional, Tuple
+from typing import Any, Collection, Dict, List, Mapping, NoReturn, Optional, Tuple
 
 import shellingham
 import typer
@@ -1122,6 +1122,7 @@ class DagCaller(str, Enum):
 def _inspect_suite(
     reports: Path,
     secrets: Collection[str],
+    run: Optional[Mapping[str, Any]] = None,
     *,
     suite: str,
     bundle: Optional[Path],
@@ -1145,7 +1146,7 @@ def _inspect_suite(
         return None
     try:
         if bundle is not None:
-            add_suite(bundle, suite, reports, facts)
+            add_suite(bundle, suite, reports, facts, run)
     except Exception as exc:  # noqa: BLE001
         unbundled.append(suite)
         _report_warning(f"No review: the sources of {suite} could not be set aside", exc)
@@ -1161,6 +1162,8 @@ def _report_warning(what: str, exc: object) -> None:
 def _review_suites(
     service: str, suites: Dict[str, Dict[str, Any]], bundle: Path, secrets: Collection[str]
 ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    from rich.markup import escape
+
     """``(contract, review)`` for the report; either is None when it cannot be had."""
     from .info import collect_endpoint
     from .suite_contract import fetch_contract
@@ -1172,13 +1175,29 @@ def _review_suites(
     except Exception as exc:  # noqa: BLE001
         _report_warning("No published contract", exc)
     try:
-        review = review_suites(bundle, suites, contract, secrets)
+        review = review_suites(
+            bundle,
+            suites,
+            contract,
+            secrets,
+            service=service,
+            progress=lambda line: console.print(f"  [dim]{escape(line)}[/dim]"),
+        )
     except Exception as exc:  # noqa: BLE001
         _report_warning("No review", exc)
     if review and review["unrecognized"]:
         _report_warning(
             "The review cited tests this run did not report; they are left out",
             review["unrecognized"],
+        )
+    if review and review.get("error"):
+        _report_warning("No findings", review["error"])
+    if review and review.get("classes_unread"):
+        _report_warning("Classes left unread", ", ".join(review["classes_unread"]))
+    if review and review.get("unmapped"):
+        held = ", ".join(f"{suite} {version}" for suite, version in review["unmapped"].items())
+        _report_warning(
+            "No client map ships for os-core-test here, so no test is called covered", held
         )
     return contract, review
 
@@ -1284,8 +1303,9 @@ def spi_test(
     review: bool = typer.Option(
         False,
         "--review",
-        help="Add an agent's reading of the suites to the report: which contract rows each "
-        "test protects and how strongly. Implies --report.",
+        help="Add an agent's reading of the suites to the report: what each test sends and "
+        "checks, which contract rows it protects and how strongly, and which tests repeat an "
+        "acceptance test. Implies --report.",
     ),
     dry_run: bool = typer.Option(
         False,

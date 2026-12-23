@@ -997,7 +997,7 @@ class TestSuiteSecrets:
         forwarded["vault"] = {"es-user": "vault-held-user"}
         heard = []
 
-        testing.run_suite("partition", inspect=lambda reports, secrets: heard.extend(secrets))
+        testing.run_suite("partition", inspect=lambda reports, secrets, run: heard.extend(secrets))
 
         assert "vault-held-user" in heard
 
@@ -1388,7 +1388,8 @@ class TestReport:
     def test_the_inspector_reads_the_run_before_it_is_discarded(self, cluster):
         seen = {}
 
-        def inspect(reports, secrets):
+        def inspect(reports, secrets, run):
+            seen["run"] = run
             seen["reports"] = sorted(p.name for p in reports.rglob("TEST-*.xml"))
             seen["secrets"] = set(secrets)
             seen["where"] = reports
@@ -1400,6 +1401,9 @@ class TestReport:
         # The bearers and what the env file holds under a credential's name; never HOST.
         assert seen["secrets"] == {"deploy-bearer", "member-bearer", "a=b-opaque"}
         assert not seen["where"].exists()
+        # Which caller each bearer variable held, by name; the run's own arguments.
+        assert set(seen["run"]) == {"arguments", "callers"}
+        assert "deploy-bearer" not in json.dumps(seen["run"])
         assert result.report == {"totals": {"tests": 11}}
         assert testing.run_suite("partition").report is None
 
@@ -1497,7 +1501,7 @@ class TestReportCommand:
                 report, state["declared"],
             )  # fmt: skip
 
-        def review_suites(bundle, suites, contract, secrets):
+        def review_suites(bundle, suites, contract, secrets, service="", progress=None):
             files = {p.relative_to(bundle).as_posix() for p in bundle.rglob("*") if p.is_file()}
             state["reviews"].append((sorted(suites), files, contract, set(secrets)))
             if state.get("no_review"):
@@ -1573,8 +1577,10 @@ class TestReportCommand:
         assert suites == ["acceptance", "integration"]
         assert files == {
             "suites/acceptance/facts.json",
+            "suites/acceptance/run.json",
             "suites/acceptance/src/src/TestList.java",
             "suites/integration/facts.json",
+            "suites/integration/run.json",
             "suites/integration/src/src/TestList.java",
         }
         assert contract["source"] == "https://gw/partition/api-docs"

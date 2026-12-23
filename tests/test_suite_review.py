@@ -92,6 +92,8 @@ class TestBundle:
         files = {p.relative_to(bundle).as_posix() for p in bundle.rglob("*") if p.is_file()}
         assert files == {
             "suites/integration/facts.json",
+            "suites/integration/run.json",
+            "suites/integration/src/module/pom.xml",
             "suites/integration/src/module/src/test/java/p/TestList.java",
             "suites/integration/src/module/src/test/resources/list.feature",
         }
@@ -130,7 +132,11 @@ class TestBundle:
 
         bundle = tmp_path / "bundle"
         held = {p.relative_to(bundle).as_posix() for p in bundle.rglob("*") if not p.is_dir()}
-        assert held == {"suites/integration/facts.json", "suites/integration/src/src/Real.java"}
+        assert held == {
+            "suites/integration/facts.json",
+            "suites/integration/run.json",
+            "suites/integration/src/src/Real.java",
+        }
 
 
 class TestRows:
@@ -463,6 +469,7 @@ class TestReviewer:
             "REVIEW.md",
             "contract.json",
             "suites/integration/facts.json",
+            "suites/integration/run.json",
         }
         assert (review["reviewer"], review["model"], review["effort"]) == (
             "copilot",
