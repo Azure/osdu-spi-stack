@@ -72,6 +72,7 @@ from .pins import (
     verify_service_image,
 )
 from .shell import prepare_command, run_command, run_process
+from .suite_records import callers
 from .suite_report import REPORT_DIRS, redactor, secret_name, secret_values
 
 DESCRIPTOR_PATH = ".spi/service.yaml"
@@ -1314,12 +1315,13 @@ def run_suite(
     checkout: Path | None = None,
     overrides: Mapping[str, str] | None = None,
     maven_arguments: Sequence[str] = (),
-    inspect: Callable[[Path, Collection[str]], dict | None] | None = None,
+    inspect: Callable[[Path, Collection[str], Mapping], dict | None] | None = None,
 ) -> SuiteResult:
     """Run ``suite`` of ``service`` against the environment; raise SuiteNotRun otherwise.
 
     ``inspect`` reads the suite directory and its reports before they are
-    discarded, given the credentials the run carried so it can leave them out.
+    discarded, given the credentials the run carried so it can leave them out,
+    and the run's Maven arguments and the caller each bearer variable held.
     """
 
     with tempfile.TemporaryDirectory(prefix="spi-test-") as scratch:
@@ -1327,9 +1329,11 @@ def run_suite(
         bound = _bind(service, suite, checkout, overrides, work)
         root, env_file = bound.root, bound.env_file
         secrets: tuple[str, ...] = ()
+        variables: dict[str, str] = {}
         if inspect:
             try:
-                secrets = (*secret_values(bound.bearers, read_env_file(env_file)), *bound.secrets)
+                variables = read_env_file(env_file)
+                secrets = (*secret_values(bound.bearers, variables), *bound.secrets)
             except (OSError, ValueError) as exc:
                 # Nothing of a run is shown when its credentials cannot be named.
                 console.print(
@@ -1375,7 +1379,8 @@ def run_suite(
         tests = count_tests(reports)
         # A discarded run leaves nothing with the inspector.
         check_target(service, bound.expected, after=verdict, revision=revision)
-        report = inspect(reports, secrets) if inspect else None
+        context = {"arguments": args, "callers": callers(bound.bearers, variables)}
+        report = inspect(reports, secrets, context) if inspect else None
 
     declared = tuple(bound.contract.get("suites") or ())
     return SuiteResult(
