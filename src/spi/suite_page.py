@@ -172,6 +172,13 @@ overflow-x:auto}
 footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);
 font-size:13px}
 footer p+p{margin-top:6px}
+.grp{margin:22px 0 8px;font-size:15px}.grp span{color:var(--muted);font-weight:400;
+font-size:13px;margin-left:6px}
+.rec{margin-top:6px;font-size:13px;color:var(--muted)}.rec ul{margin:4px 0;padding-left:0;
+list-style:none}.rec li{padding:1px 0;overflow-wrap:anywhere}.rec .role{display:inline-block;
+min-width:76px}.rec b{color:var(--text)}.rec code{overflow-wrap:anywhere}.rec p{margin-top:2px}
+table.rep{table-layout:fixed;width:100%}table.rep th{white-space:normal;overflow-wrap:anywhere}
+table.rep td{font-size:13px}.card.review small code{font-size:11px;color:var(--muted)}
 @media (max-width:640px){main{padding:20px 16px 40px}h1{font-size:24px}
 .fold .package{display:none}td,th{padding:7px 10px}}
 @media print{body{background:#fff}.card,.tile,.fold details{break-inside:avoid}}
@@ -202,7 +209,8 @@ def _simple(classname: str) -> tuple[str, str]:
 
 
 def _plural(count: int, noun: str) -> str:
-    return f"{count} {noun}{'' if count == 1 else 's'}"
+    suffix = "" if count == 1 else "es" if noun.endswith("s") else "s"
+    return f"{count} {noun}{suffix}"
 
 
 # --- scoring ---------------------------------------------------------------
@@ -252,7 +260,9 @@ def score(facts: Mapping) -> dict | None:
         empty = {test for test, held in status.items() if held == "empty"}
         # Hollow is a pass that proves nothing; a failure proves nothing else.
         quiet = {test for test in nothing[name] - proving[name] if status.get(test) == "passed"}
-        hollow[name] = len(empty | quiet)
+        # A record that sends no request proves nothing, whatever its body holds.
+        silent = {test for test in review.get("silent", {}).get(name, ()) if test in status}
+        hollow[name] = len(empty | quiet | silent)
     return {
         "rows": len(review["rows"]),
         "documented": sum(1 for row in review["rows"] if row["documented"]),
@@ -368,7 +378,50 @@ def _skipped(suite: Mapping) -> str:
     return f'<h2>Skipped</h2><article class="card skipped"><table>{rows}</table></article>'
 
 
-def _classes(suite: Mapping) -> str:
+def _record(record: Mapping | None, repeat: Mapping | None) -> str:
+    if not record:
+        return ""
+    calls = "".join(
+        f'<li><span class="role">{_e(call["role"])}</span> '
+        f"<code>{_e(call['verb'])} {_e(call['path'])}</code> &rarr; "
+        f"{_e(' or '.join(map(str, call.get('status') or [])) or 'status not checked')}</li>"
+        for call in record["calls"]
+    )
+    counted: dict[str, int] = {}
+    for what in record["checks"]:
+        counted[what] = counted.get(what, 0) + 1
+    checks = ", ".join(
+        _e(what) + (f" &times;{count}" if count > 1 else "") for what, count in counted.items()
+    )
+    runs = (
+        ""
+        if record["runs"] == "yes"
+        else f'<span class="chip skipped">{_e(record["runs"])}</span> '
+    )
+    flags = "".join(f' <span class="chip empty">{_e(flag)}</span>' for flag in record["flags"])
+    weak = f'<p class="weak"><b>Weak:</b> {_e(record["weak"])}</p>' if record.get("weak") else ""
+    line = ""
+    if repeat:
+        twin = f" matches <code>{_e(repeat['twin'])}</code>" if repeat.get("twin") else ""
+        line = (
+            f'<p><b>Repeat:</b> <span class="chip {_VERDICT_CHIPS[repeat["verdict"]]}">'
+            f"{_e(repeat['verdict'])}</span>{twin}</p>"
+        )
+    return (
+        f'<div class="rec"><p>{runs}{_e(record["intent"])}</p>'
+        + (f"<ul>{calls}</ul>" if calls else "")
+        + (f"<p><b>Checks:</b> {checks or 'nothing'}{flags}</p>" if record["runs"] == "yes" else "")
+        + f"{weak}{line}</div>"
+    )
+
+
+def _classes(suite: Mapping, review: Mapping | None = None) -> str:
+    records = ((review or {}).get("records") or {}).get(suite["name"]) or {}
+    repeats = {
+        f"{entry['class']}.{test['test']}": test
+        for entry in ((review or {}).get("repeats") or {}).get(suite["name"], [])
+        for test in entry["tests"]
+    }
     blocks = []
     for entry in suite["classes"]:
         simple, package = _simple(entry["name"])
@@ -385,9 +438,11 @@ def _classes(suite: Mapping) -> str:
             f'<tr><td class="state"><span class="chip '
             f'{_GROUP.get(test["status"], test["status"])}">'
             f"{STATUS_LABELS[test['status']]}</span></td>"
-            f'<td class="test">{_e(test["name"])}</td>'
+            f'<td><span class="mono">{_e(test["name"])}</span>'
+            f"{_record(records.get(key), repeats.get(key))}</td>"
             f'<td class="took time">{duration(test["seconds"])}</td></tr>'
             for test in entry["tests"]
+            for key in [f"{simple}.{_bare(test['name'])}"]
         )
         attention = " open" if counts.get("failed") else ""
         blocks.append(
@@ -399,7 +454,11 @@ def _classes(suite: Mapping) -> str:
     return f'<h2>All tests</h2><section class="fold">{"".join(blocks)}</section>'
 
 
-def _suite(suite: Mapping, mixed: bool = False) -> str:
+def _bare(name: str) -> str:
+    return re.split(r"[(\[{]", name, maxsplit=1)[0].strip()
+
+
+def _suite(suite: Mapping, mixed: bool = False, review: Mapping | None = None) -> str:
     totals = suite["totals"]
     note = ""
     if totals["empty"]:
@@ -415,7 +474,7 @@ def _suite(suite: Mapping, mixed: bool = False) -> str:
         f'<h2 class="suite" id="suite-{_e(suite["name"])}">{_e(suite["name"])} '
         f"<span>{_e(suite.get('verdict'))} &middot; {_e(suite.get('provenance'))}{image}</span>"
         f"</h2>{_tiles(totals)}{note}{_failures(suite)}{_empties(suite)}{_skipped(suite)}"
-        f"{_classes(suite)}"
+        f"{_classes(suite, review)}"
     )
 
 
@@ -551,9 +610,25 @@ def _written_by(review: Mapping) -> str:
         if review.get("model")
         else ""
     )
+    how = "from the suites' sources"
+    if review.get("kind") == "records":
+        how = (
+            "one class at a time, with code placing each test on the contract from the record "
+            f"the reviewer wrote; {_plural(review.get('reads', 0), 'read')} this run, the rest "
+            f"saved in <code>{_e(review.get('saved'))}</code>"
+        )
+        how = how.replace("&lt;", "<")
+    notes = ""
+    for suite, version in (review.get("unmapped") or {}).items():
+        notes += (
+            f" No client map ships for os-core-test {_e(version)}, which {_e(suite)} pins, so "
+            "no test is called covered."
+        )
+    if review.get("classes_unread"):
+        notes += f" {_plural(len(review['classes_unread']), 'class')} could not be read."
     return (
-        f'<p class="by">Judged by {_e(review.get("reviewer"))}{model} from the suites\' sources. '
-        "It is commentary and takes no part in any verdict.</p>"
+        f'<p class="by">Judged by {_e(review.get("reviewer"))}{model} {how}. '
+        f"It is commentary and takes no part in any verdict.{notes}</p>"
     )
 
 
@@ -600,6 +675,18 @@ def _list(title: str, items: list[str]) -> str:
         return ""
     rows = "".join(f"<li>{_e(item)}</li>" for item in items)
     return f"<div><h3>{title}</h3><ul>{rows}</ul></div>"
+
+
+def _gaps(gaps: list) -> str:
+    """Behavior no suite checks; a gap about the contract names the rows it means."""
+
+    items = []
+    for gap in gaps:
+        text, rows = (gap, []) if isinstance(gap, str) else (gap["text"], gap.get("rows") or [])
+        listed = "".join(f"<code>{_e(row)}</code> " for row in rows)
+        items.append(f"<li>{_e(text)}" + (f"<br><small>{listed}</small>" if listed else ""))
+    rows = "".join(f"{item}</li>" for item in items)
+    return f"<div><h3>No suite checks</h3><ul>{rows}</ul></div>" if rows else ""
 
 
 def _cell(cell: Mapping | None) -> str:
@@ -663,6 +750,85 @@ def _matrix(facts: Mapping, scored: dict | None) -> str:
     return f'<h2>Contract matrix</h2>{source}<section class="fold">{"".join(blocks)}</section>'
 
 
+_VERDICT_CHIPS = {
+    "covered": "passed",
+    "covered but for content type": "g1",
+    "sends nothing": "skipped",
+    "keep": "ai",
+}
+_VERDICT_BARS = {
+    "covered": "g3",
+    "covered but for content type": "g1",
+    "sends nothing": "none",
+    "keep": "s1",
+}
+_GROUPS = (
+    ("nothing lost", "Can stop: nothing is lost"),
+    ("content type lost", "Can stop: only a content-type check is lost"),
+    ("keep", "Keep: at least one test checks something the reference suite does not"),
+)
+
+
+def _repeats(facts: Mapping) -> str:
+    """Per suite beside acceptance, which of its classes repeat acceptance, test by test."""
+
+    review = facts.get("review") or {}
+    blocks = []
+    for name, classes in (review.get("repeats") or {}).items():
+        counts = {verdict: 0 for verdict in _VERDICT_CHIPS}
+        for entry in classes:
+            for test in entry["tests"]:
+                counts[test["verdict"]] += 1
+        legend = "".join(
+            f'<span><i class="{_VERDICT_BARS[v]}" style="background:var(--'
+            f"{ {'g3': 'pass', 'g1': 'pass', 'none': 'none', 's1': 'b'}[_VERDICT_BARS[v]] });"
+            f'opacity:{0.45 if v.startswith("covered but") else 1}"></i>{_e(v)} {counts[v]}</span>'
+            for v in _VERDICT_CHIPS
+        )
+        body = f'<div class="legend">{legend}</div>' + _bar(
+            (_VERDICT_BARS[v], counts[v]) for v in _VERDICT_CHIPS
+        )
+        for kind, title in _GROUPS:
+            chosen = [entry for entry in classes if entry["group"] == kind]
+            if not chosen:
+                continue
+            tests = sum(len(entry["tests"]) for entry in chosen)
+            folds = ""
+            for entry in chosen:
+                held: dict[str, int] = {}
+                for test in entry["tests"]:
+                    held[test["verdict"]] = held.get(test["verdict"], 0) + 1
+                chips = "".join(
+                    f'<span class="chip {_VERDICT_CHIPS[v]}">{held[v]} {_e(v)}</span>'
+                    for v in _VERDICT_CHIPS
+                    if held.get(v)
+                )
+                rows = "".join(
+                    f'<tr><td class="test">{_e(test["test"])}</td>'
+                    f'<td class="test">{_e(test["twin"] or "-")}</td><td>{_e(test["lost"])}</td></tr>'
+                    for test in entry["tests"]
+                )
+                twin = entry["twin"] or "none"
+                folds += (
+                    f'<details><summary><span class="name">{_e(entry["class"])}</span>'
+                    f'<span class="counts">{chips}</span></summary><table class="rep"><thead><tr>'
+                    f"<th>{_e(name)} test</th><th>acceptance test, {_e(twin)}</th>"
+                    f"<th>What is lost without it</th></tr></thead><tbody>{rows}</tbody></table>"
+                    "</details>"
+                )
+            body += (
+                f'<h3 class="grp">{_e(title)} <span>{_plural(len(chosen), "class")}, '
+                f'{_plural(tests, "test")}</span></h3><section class="fold">{folds}</section>'
+            )
+        blocks.append(
+            f"<h2>Which {_e(name)} tests repeat an acceptance test</h2>{body}"
+            '<p class="by">A test is covered only when every read of its class and of its '
+            "counterpart agrees. This is a proposal: nothing stops running until a class is "
+            "excluded in <code>.spi/service.yaml</code>, after a person reads both sources.</p>"
+        )
+    return "".join(blocks)
+
+
 def _findings(facts: Mapping) -> str:
     review = facts.get("review")
     if not review:
@@ -684,7 +850,7 @@ def _findings(facts: Mapping) -> str:
         + "</article>"
         for finding in review["findings"]
     )
-    gaps = _list("No suite checks", review.get("gaps") or [])
+    gaps = _gaps(review.get("gaps") or [])
     unchecked = f'<article class="card review">{gaps}</article>' if gaps else ""
     return f"<h2>Findings</h2>{cards}{unchecked}" if cards or unchecked else ""
 
@@ -744,8 +910,8 @@ def render(facts: Mapping) -> str:
         f'<p class="where">{where}</p></div>'
         f'<div class="verdicts">{_verdicts(suites)}</div></header>'
         f"{_headline(facts, scored)}{_judged(facts)}{_scoreboard(facts, scored)}"
-        f"{_findings(facts)}{_matrix(facts, scored)}"
-        f"{''.join(_suite(suite, mixed) for suite in suites)}"
+        f"{_findings(facts)}{_repeats(facts)}{_matrix(facts, scored)}"
+        f"{''.join(_suite(suite, mixed, facts.get('review')) for suite in suites)}"
         "<footer><p>Each verdict is the fork's own verdict script over that run's reports. "
         "An empty test is a passing test whose body, as the suite's source declares it, holds "
         "no statement; a test whose source is not in the suite is not checked. Hollow counts "

@@ -5,6 +5,7 @@
 """The pages: what a review's rows add up to, one service's page, and the scoreboard."""
 
 import copy
+import html
 import re
 
 import pytest
@@ -281,6 +282,73 @@ class TestPage:
 
         assert '<td class="test">should_401</td>' in page
         assert '<span class="chip low">org.other.TestList</span>' in page
+
+    def test_records_show_the_repeats_each_tests_record_and_the_rows_of_a_gap(self):
+        facts = _facts()
+        review = facts["review"]
+        review.update(
+            kind="records",
+            reads=3,
+            saved="/home/me/.cache/spi/test-records/partition.json",
+            gaps=[{"text": "Nobody reads a 403.", "rows": ["GET /partitions :: 403"]}],
+            silent={"integration": ["TestList.should_patch"]},
+            unmapped={"acceptance": "9.9.9"},
+            records={
+                "integration": {
+                    "TestList.should_list": {
+                        "runs": "yes",
+                        "intent": "Lists the partitions.",
+                        "weak": "Never sends a second page.",
+                        "calls": [
+                            {
+                                "role": "under test",
+                                "verb": "GET",
+                                "path": "/partitions",
+                                "status": [200],
+                            }
+                        ],
+                        "checks": ["status", "field id", "field id"],
+                        "flags": [],
+                    }
+                }
+            },
+            repeats={
+                "integration": [
+                    {
+                        "class": "TestList",
+                        "twin": "ListTests",
+                        "group": "keep",
+                        "tests": [
+                            {
+                                "test": "should_list",
+                                "twin": "lists",
+                                "verdict": "covered",
+                                "lost": "Nothing.",
+                            },
+                            {
+                                "test": "should_patch",
+                                "twin": "",
+                                "verdict": "keep",
+                                "lost": "Everything: no reference test sends this request.",
+                            },
+                        ],
+                    }
+                ]
+            },
+        )
+
+        page = render(facts)
+        text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", page)).split())
+
+        assert "Which integration tests repeat an acceptance test" in page
+        assert page.index("Which integration tests") < page.index("Contract matrix")
+        assert "Keep: at least one test checks something" in text
+        assert "Lists the partitions." in text and "Weak: Never sends a second page." in text
+        assert "field id ×2" in text
+        assert "GET /partitions :: 403" in text and "Nobody reads a 403." in text
+        assert "os-core-test 9.9.9" in text and "3 reads this run" in text
+        # A passing test whose record sends nothing is hollow beside the empty ones.
+        assert _scored(facts)["hollow"]["integration"] == 4
 
     def test_a_page_without_a_review_shows_the_runs_and_judges_nothing(self):
         page = render(_facts(review=False))
