@@ -507,10 +507,15 @@ which labels the next `--source` run `unmatched`.
 temporary directory and prints its path (ADR-037). The page lists each test
 with its status and duration, the failures with their redacted output, and
 the passing tests whose body holds no statement. `--review` reads the
-service's `api-docs` and has `copilot -p` place each test on a contract row
-and grade what it proves; the page then opens with which suite proves each
-row and which rows no suite proves. `--suite all` runs every suite the
-descriptor declares onto one page. `spi-test-scoreboard.html` in the same
+service's `api-docs` and has `copilot -p` read each test class beside its
+counterpart in the acceptance suite, four at a time, and write a record of
+what each test sends and checks. Code places each test on a contract row and
+grades it from the records, and lists the tests of other suites that repeat
+an acceptance test, class by class; the page then opens with which suite
+proves each row and which rows no suite proves. Records are saved under
+`~/.cache/spi/test-records/`, so a later review reads only the classes that
+changed. Suites of Cucumber features are read whole, with no records.
+`--suite all` runs every suite the descriptor declares onto one page. `spi-test-scoreboard.html` in the same
 folder sets the services with a saved page side by side. The review is a
 reading of the sources that varies between runs, and no score reaches a
 verdict or an exit code.

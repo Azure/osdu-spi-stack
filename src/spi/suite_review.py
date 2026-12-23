@@ -14,9 +14,12 @@
 
 """An agent's reading of a service's suites, for the run's report.
 
-The agent maps each test that ran to the contract row it protects and grades
-how strongly it asserts. It sees the runs' facts and the suites' sources,
-never the raw reports, and what it writes takes no part in a verdict.
+JUnit suites are read one class at a time into a record per test, from which
+code places each test on the contract and finds the tests that repeat an
+acceptance test (``suite_records``). Suites of Cucumber features are read
+whole: the agent maps each test that ran to the contract row it protects and
+grades how strongly it asserts. The agent sees the suites' sources, never the
+raw reports, and what it writes takes no part in a verdict.
 """
 
 from __future__ import annotations
@@ -31,9 +34,20 @@ from typing import Callable, Iterable, Mapping
 
 from .shell import run_command
 from .suite_contract import row_id
+from .suite_records import (
+    Reader,
+    Saved,
+    Suite,
+    cache_path,
+    closing_bundle,
+    determination,
+    reached,
+    read_whole,
+    review_records,
+)
 from .suite_report import named_tests, redactor, suite_sources
 
-REVIEW_SCHEMA = 2
+REVIEW_SCHEMA = 3
 MODEL_ENV = "SPI_TEST_REVIEW_MODEL"
 EFFORT_ENV = "SPI_TEST_REVIEW_EFFORT"
 REVIEWER = "copilot"
@@ -41,6 +55,8 @@ REVIEW_MODEL = "claude-opus-5.5"
 REVIEW_EFFORT = "medium"
 REVIEW_TIMEOUT_SECONDS = 1200
 SOURCE_SUFFIXES = (".java", ".feature")
+# A class's read also takes the settings it runs with and the client jar version it pins.
+STAGED_SUFFIXES = (*SOURCE_SUFFIXES, ".properties", "pom.xml")
 LIST_LIMIT = 8
 CITED_LIMIT = 80
 ROW_LIMIT = 600
@@ -167,8 +183,14 @@ def _setting(variable: str, default: str) -> str:
     return value
 
 
-def add_suite(bundle: Path, name: str, suite_dir: Path, facts: dict) -> None:
-    """Put one suite's facts and sources where the reviewer may read them."""
+def add_suite(
+    bundle: Path, name: str, suite_dir: Path, facts: dict, run: Mapping | None = None
+) -> None:
+    """Put one suite's facts and sources where the reviewer may read them.
+
+    ``run`` holds the Maven arguments the suite ran with and, for each variable
+    that held a minted bearer, the caller it held; never a value.
+    """
 
     # The name is the fork's descriptor's; as a path it could leave the bundle.
     if name in ("", ".", "..") or Path(name).name != name:
@@ -176,7 +198,10 @@ def add_suite(bundle: Path, name: str, suite_dir: Path, facts: dict) -> None:
     into = bundle / "suites" / name
     into.mkdir(parents=True, exist_ok=True)
     (into / "facts.json").write_text(json.dumps(facts, indent=1), encoding="utf-8")
-    for path in suite_sources(suite_dir, SOURCE_SUFFIXES):
+    held = {"arguments": list((run or {}).get("arguments") or [])}
+    held["callers"] = dict((run or {}).get("callers") or {})
+    (into / "run.json").write_text(json.dumps(held, indent=1), encoding="utf-8")
+    for path in suite_sources(suite_dir, STAGED_SUFFIXES):
         copy = into / "src" / path.relative_to(suite_dir)
         copy.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, copy)
@@ -358,17 +383,161 @@ def parse_review(
     }
 
 
+def _staged(bundle: Path, suites: Mapping[str, dict]) -> dict[str, Suite]:
+    staged = {}
+    for name, facts in suites.items():
+        into = bundle / "suites" / name
+        try:
+            run = json.loads((into / "run.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            run = {}
+        staged[name] = Suite(
+            name,
+            into / "src",
+            facts,
+            [str(a) for a in run.get("arguments") or []],
+            {str(k): str(v) for k, v in (run.get("callers") or {}).items()},
+        )
+    return staged
+
+
+def parse_closing(
+    answer: str, ran: Mapping[str, Mapping[str, str]], reached: set[str], secrets: Iterable[str]
+) -> dict:
+    """The closing read's summary, findings and gaps; a gap listing a row some test reaches is
+    dropped, and the rows a gap lists stay beside its text."""
+
+    body = _object(answer)
+    secrets = tuple(secrets)
+    clean = redactor(secrets)
+    cited = _Cited(redactor(secrets, named=False))
+    everything = {test: status for tests in ran.values() for test, status in tests.items()}
+    findings = []
+    offered = body.get("findings")
+    for item in offered if isinstance(offered, list) else []:
+        title = _text(item.get("title"), clean) if isinstance(item, dict) else ""
+        if not title:
+            continue
+        severity = str(item.get("severity", "")).lower()
+        suite = str(item.get("suite", ""))
+        tests = cited.tests(item.get("tests"), ran.get(suite, everything))
+        findings.append(
+            {
+                "title": title,
+                "severity": severity if severity in SEVERITIES else "low",
+                "suite": suite if suite in ran else "",
+                "detail": _text(item.get("detail", ""), clean),
+                "tests": tests,
+            }
+        )
+    findings.sort(key=lambda finding: SEVERITIES.index(finding["severity"]))
+    gaps, dropped = [], 0
+    offered = body.get("gaps")
+    for item in (offered if isinstance(offered, list) else [])[:LIST_LIMIT]:
+        if isinstance(item, str):
+            item = {"text": item, "rows": []}
+        text = _text(item.get("text"), clean) if isinstance(item, dict) else ""
+        rows = [r for r in _texts(item.get("rows"), clean, CITED_LIMIT)] if text else []
+        if not text:
+            continue
+        if set(rows) & reached:
+            dropped += 1
+            continue
+        gaps.append({"text": text, "rows": rows})
+    return {
+        "summary": _text(body.get("summary", ""), clean),
+        "findings": findings[:LIST_LIMIT],
+        "gaps": gaps,
+        "dropped_gaps": dropped,
+        "unrecognized": cited.unrecognized,
+    }
+
+
+def _closing(
+    review: dict,
+    rows: list[dict],
+    ran: Mapping[str, Mapping[str, str]],
+    command: list[str],
+    secrets: Iterable[str],
+) -> dict:
+    with tempfile.TemporaryDirectory(prefix="spi-closing-") as scratch:
+        bundle = Path(scratch)
+        closing_bundle(bundle, review, rows)
+        with tempfile.TemporaryDirectory(prefix="spi-reviewer-") as home:
+            done = run_command(
+                command,
+                description=f"Write up the records with {REVIEWER}",
+                check=False,
+                timeout=REVIEW_TIMEOUT_SECONDS,
+                cwd=str(bundle),
+                env={**os.environ, REVIEWER_HOME: home},
+            )
+    if done.returncode != 0:
+        raise ReviewUnavailable(f"{REVIEWER} exited {done.returncode} on the closing read")
+    return parse_closing(done.stdout or "", ran, reached(review), secrets)
+
+
+def _review_records(
+    service: str,
+    staged: Mapping[str, Suite],
+    rows: list[dict],
+    known: Mapping[str, Mapping[str, str]],
+    secrets: Iterable[str],
+    model: str,
+    effort: str,
+    progress: Callable[[str], None],
+) -> dict:
+    saved = Saved(cache_path(service or "service"))
+    command = reviewer_command(model, effort)
+    reader = Reader(command, REVIEWER_HOME, saved, model, effort, progress)
+    review = review_records(staged, rows, reader)
+    saved.prune()
+    names = list(staged)
+    written: dict = {"summary": "", "findings": [], "gaps": [], "unrecognized": 0}
+    try:
+        written = _closing(review, rows, known, command, secrets)
+    except ReviewUnavailable as exc:
+        written["error"] = str(exc)
+    if not any(row["suites"] for row in review["rows"]) and not review["records"]:
+        raise ReviewUnavailable("no class could be read")
+    review.pop("full_records")
+    return {
+        "schema": REVIEW_SCHEMA,
+        "kind": "records",
+        **review,
+        **written,
+        "determination": determination(review, names),
+        "saved": str(saved.path),
+        "reads": reader.reads,
+        "classes_unread": {
+            f"{read.suite} {read.cls}": reason for read, reason in reader.failures.items()
+        },
+    }
+
+
 def review_suites(
     bundle: Path,
     suites: Mapping[str, dict],
     contract: dict | None = None,
     secrets: Iterable[str] = (),
+    service: str = "",
+    progress: Callable[[str], None] = lambda line: None,
 ) -> dict:
-    """Have the reviewer read the suites in ``bundle``; raise ReviewUnavailable when it cannot."""
+    """Have the reviewer read the suites in ``bundle``; raise ReviewUnavailable when it cannot.
+
+    JUnit suites are read a class at a time into records; a run with a suite of
+    Cucumber features, or with no Java test class, is read whole.
+    """
 
     if shutil.which(REVIEWER) is None:
         raise ReviewUnavailable(f"{REVIEWER} is not on PATH")
     model, effort = _setting(MODEL_ENV, REVIEW_MODEL), _setting(EFFORT_ENV, REVIEW_EFFORT)
+    known = {suite: known_tests(facts) for suite, facts in suites.items()}
+    rows = (contract or {}).get("rows", [])
+    staged = _staged(bundle, suites)
+    if not read_whole(staged.values()):
+        review = _review_records(service, staged, rows, known, secrets, model, effort, progress)
+        return {**review, "reviewer": REVIEWER, "model": model, "effort": effort}
     bundle.mkdir(parents=True, exist_ok=True)
     (bundle / "REVIEW.md").write_text(INSTRUCTIONS, encoding="utf-8")
     if contract:
@@ -388,7 +557,5 @@ def review_suites(
             f"{REVIEWER} exited {ran.returncode}"
             + (f": {reason[-1][:TEXT_LIMIT]}" if reason else "")
         )
-    known = {suite: known_tests(facts) for suite, facts in suites.items()}
-    rows = (contract or {}).get("rows", [])
     review = parse_review(ran.stdout or "", known, rows, secrets)
-    return {**review, "reviewer": REVIEWER, "model": model, "effort": effort}
+    return {**review, "kind": "whole", "reviewer": REVIEWER, "model": model, "effort": effort}
