@@ -1193,7 +1193,11 @@ def _review_suites(
     if review and review.get("error"):
         _report_warning("No findings", review["error"])
     if review and review.get("classes_unread"):
-        _report_warning("Classes left unread", ", ".join(review["classes_unread"]))
+        unread = review["classes_unread"]
+        _report_warning(
+            "Classes left unread",
+            "; ".join(f"{name}: {reason}" if reason else name for name, reason in unread.items()),
+        )
     if review and review.get("unmapped"):
         held = ", ".join(f"{suite} {version}" for suite, version in review["unmapped"].items())
         _report_warning(

@@ -64,7 +64,8 @@ _WHAT = re.compile(
     r"(status|error code|reason|message|content type|count .+|absence .+|state read back"
     r"|field .+|header .+)"
 )
-_PATH = re.compile(r"(<[\w-]+> )?/\S*")
+# A call outside the service never lands on a row, so only its name has to be there.
+_PATH = re.compile(r"<[^<>]+>( \S.*)?|/\S*")
 _AFFIX = re.compile(r"Tests?|Integration|Api|Acceptance|Azure")
 _CLASS = re.compile(r"\b(?:class|interface|enum|record)\s+(\w+)")
 _EXTENDS = re.compile(r"\bclass\s+\w+(?:<[^>]*>)?\s+extends\s+([\w.]+)")
@@ -767,6 +768,8 @@ class Reader:
         def one(read: Read) -> None:
             started = time.monotonic()
             answer, how = self._read(read, suites, contract)
+            if read in self.failures:
+                how = f"{how}, {self.failures[read]}"
             with lock:
                 done[0] += 1
                 self.answers[read] = answer

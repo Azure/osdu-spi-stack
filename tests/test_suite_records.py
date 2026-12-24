@@ -236,6 +236,12 @@ class TestShape:
         answer = _answer("C", [{**_record("t"), **broken}], [_repeat("t", None)])
         assert any(error in found for found in shape_errors(answer))
 
+    @pytest.mark.parametrize("path", ["<search> /query", "<blob storage> {signedUrl}"])
+    def test_a_call_outside_the_service_needs_only_its_name(self, path):
+        setup = {**_call(role="setup"), "path": path}
+        answer = _answer("C", [{**_record("t"), "calls": [setup, _call()]}], [_repeat("t", None)])
+        assert shape_errors(answer) == []
+
     def test_a_repeat_with_no_twin_may_leave_its_lists_out(self):
         bare = {"test": "t", "twin": None, "same_input": None}
         answer = json.dumps(_answer("C", [_record("t")], [bare]))
@@ -468,13 +474,17 @@ class TestSaved:
             return subprocess.CompletedProcess(cmd, 0, '{"tests": "one"}', "")
 
         monkeypatch.setattr(suite_records, "run_process", run_process)
-        reader = Reader(["copilot"], "COPILOT_HOME", Saved(tmp_path / "s.json"), "m", "e")
+        lines = []
+        reader = Reader(
+            ["copilot"], "COPILOT_HOME", Saved(tmp_path / "s.json"), "m", "e", lines.append
+        )
         read = Read("acceptance", "DeleteTests")
 
         reader.run([read], staged, CONTRACT)
 
         assert len(ran) == suite_records.ATTEMPTS and reader.answers[read] is None
         assert "not a list" in reader.failures[read]
+        assert "unread, " in lines[0] and reader.failures[read] in lines[0]
 
 
 class TestClosing:

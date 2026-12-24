@@ -624,8 +624,10 @@ def _written_by(review: Mapping) -> str:
             f" No client map ships for os-core-test {_e(version)}, which {_e(suite)} pins, so "
             "no test is called covered."
         )
-    if review.get("classes_unread"):
-        notes += f" {_plural(len(review['classes_unread']), 'class')} could not be read."
+    unread = review.get("classes_unread") or {}
+    if unread:
+        why = "; ".join(f"{name} ({reason})" if reason else name for name, reason in unread.items())
+        notes += f" {_plural(len(unread), 'class')} could not be read: {_e(why)}."
     return (
         f'<p class="by">Judged by {_e(review.get("reviewer"))}{model} {how}. '
         f"It is commentary and takes no part in any verdict.{notes}</p>"
