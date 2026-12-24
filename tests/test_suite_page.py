@@ -337,9 +337,11 @@ class TestPage:
             },
         )
 
+        review["classes_unread"] = {"acceptance DeleteTests": "missing field: tests"}
         page = render(facts)
         text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", page)).split())
 
+        assert "acceptance DeleteTests (missing field: tests)" in text
         assert "Which integration tests repeat an acceptance test" in page
         assert page.index("Which integration tests") < page.index("Contract matrix")
         assert "Keep: at least one test checks something" in text

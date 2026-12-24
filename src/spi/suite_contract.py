@@ -32,6 +32,7 @@ METHODS = ("get", "put", "post", "patch", "delete", "head", "options")
 TEXT_LIMIT = 200
 # A documented response a suite can set out to prove: not a server error, not `default`.
 _RESPONSE = re.compile(r"[1-4][0-9X]{2}")
+_VERSION = re.compile(r"v[0-9]+")
 
 
 class ContractUnavailable(RuntimeError):
@@ -91,21 +92,42 @@ def read_contract(body: bytes, source: str) -> dict:
     }
 
 
+def contract_sources(endpoint: str) -> list[str]:
+    """Where the contract may be: below the endpoint, then its context root.
+
+    A service whose context is ``/api/<name>`` with ``v1`` in each controller path
+    serves the document beside ``v1``, not below it.
+    """
+
+    base = endpoint.rstrip("/")
+    sources = [f"{base}/{CONTRACT_PATH}"]
+    parent, _, last = base.rpartition("/")
+    if _VERSION.fullmatch(last) and "://" in parent and parent.split("://", 1)[1].count("/"):
+        sources.append(f"{parent}/{CONTRACT_PATH}")
+    return sources
+
+
 def fetch_contract(endpoint: str) -> dict:
     """The contract the service at ``endpoint`` serves; raise ContractUnavailable otherwise."""
 
-    source = endpoint.rstrip("/") + "/" + CONTRACT_PATH
-    if not source.startswith("https://"):
-        raise ContractUnavailable(f"{source} is not an https address")
-    request = urllib.request.Request(source, headers={"Accept": "application/json"})
-    try:
-        with urllib.request.urlopen(request, timeout=CONTRACT_TIMEOUT_SECONDS) as response:  # nosec B310
-            # A redirect is followed after the address was checked.
-            if not response.geturl().startswith("https://"):
-                raise ContractUnavailable(f"{source} answers from an address that is not https")
-            body = response.read(CONTRACT_BYTES + 1)
-    except (TimeoutError, urllib.error.URLError, ConnectionError) as exc:
-        raise ContractUnavailable(f"{source}: {exc}") from exc
-    if len(body) > CONTRACT_BYTES:
-        raise ContractUnavailable(f"{source} is larger than {CONTRACT_BYTES} bytes")
-    return read_contract(body, source)
+    sources = contract_sources(endpoint)
+    for index, source in enumerate(sources):
+        if not source.startswith("https://"):
+            raise ContractUnavailable(f"{source} is not an https address")
+        request = urllib.request.Request(source, headers={"Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=CONTRACT_TIMEOUT_SECONDS) as response:  # nosec B310
+                # A redirect is followed after the address was checked.
+                if not response.geturl().startswith("https://"):
+                    raise ContractUnavailable(f"{source} answers from an address that is not https")
+                body = response.read(CONTRACT_BYTES + 1)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404 and index + 1 < len(sources):
+                continue
+            raise ContractUnavailable(f"{source}: {exc}") from exc
+        except (TimeoutError, urllib.error.URLError, ConnectionError) as exc:
+            raise ContractUnavailable(f"{source}: {exc}") from exc
+        if len(body) > CONTRACT_BYTES:
+            raise ContractUnavailable(f"{source} is larger than {CONTRACT_BYTES} bytes")
+        return read_contract(body, source)
+    raise ContractUnavailable(f"{endpoint} has no contract address")
