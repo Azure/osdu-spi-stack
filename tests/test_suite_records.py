@@ -33,6 +33,7 @@ from spi.suite_records import (
     shape_errors,
     verdict,
 )
+from spi.suite_report import redactor
 from spi.suite_review import add_suite, parse_closing, review_suites
 
 CONTRACT = [
@@ -235,6 +236,12 @@ class TestShape:
     def test_a_record_out_of_shape_is_refused(self, broken, error):
         answer = _answer("C", [{**_record("t"), **broken}], [_repeat("t", None)])
         assert any(error in found for found in shape_errors(answer))
+
+    @pytest.mark.parametrize("path", ["<search> /query", "<blob storage> {signedUrl}"])
+    def test_a_call_outside_the_service_needs_only_its_name(self, path):
+        setup = {**_call(role="setup"), "path": path}
+        answer = _answer("C", [{**_record("t"), "calls": [setup, _call()]}], [_repeat("t", None)])
+        assert shape_errors(answer) == []
 
     def test_a_repeat_with_no_twin_may_leave_its_lists_out(self):
         bare = {"test": "t", "twin": None, "same_input": None}
@@ -468,13 +475,39 @@ class TestSaved:
             return subprocess.CompletedProcess(cmd, 0, '{"tests": "one"}', "")
 
         monkeypatch.setattr(suite_records, "run_process", run_process)
-        reader = Reader(["copilot"], "COPILOT_HOME", Saved(tmp_path / "s.json"), "m", "e")
+        lines = []
+        reader = Reader(
+            ["copilot"], "COPILOT_HOME", Saved(tmp_path / "s.json"), "m", "e", lines.append
+        )
         read = Read("acceptance", "DeleteTests")
 
         reader.run([read], staged, CONTRACT)
 
         assert len(ran) == suite_records.ATTEMPTS and reader.answers[read] is None
         assert "not a list" in reader.failures[read]
+        assert "unread, " in lines[0] and reader.failures[read] in lines[0]
+
+    def test_a_token_in_a_refused_answer_never_reaches_the_reason(
+        self, staged, tmp_path, monkeypatch
+    ):
+        token = "Bearer abcdefgh12345678"
+        test = {"test": "t", "runs": "yes", "intent": "x", "flags": [], "weak": "", "calls": []}
+        test["checks"] = [{"what": "x", "in": f"Authorization: {token}"}]
+        answer = {"tests": [test], "repeats": [], "not_compared": [], "twin_only": []}
+
+        def run_process(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(answer), "")
+
+        monkeypatch.setattr(suite_records, "run_process", run_process)
+        lines = []
+        saved = Saved(tmp_path / "s.json")
+        reader = Reader(["copilot"], "COPILOT_HOME", saved, "m", "e", lines.append, redactor())
+        read = Read("acceptance", "DeleteTests")
+
+        reader.run([read], staged, CONTRACT)
+
+        assert "check" in reader.failures[read]
+        assert "abcdefgh12345678" not in reader.failures[read] + lines[0]
 
 
 class TestClosing:

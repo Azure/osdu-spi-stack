@@ -64,7 +64,8 @@ _WHAT = re.compile(
     r"(status|error code|reason|message|content type|count .+|absence .+|state read back"
     r"|field .+|header .+)"
 )
-_PATH = re.compile(r"(<[\w-]+> )?/\S*")
+# A call outside the service never lands on a row, so only its name has to be there.
+_PATH = re.compile(r"<[^<>]+>( \S.*)?|/\S*")
 _AFFIX = re.compile(r"Tests?|Integration|Api|Acceptance|Azure")
 _CLASS = re.compile(r"\b(?:class|interface|enum|record)\s+(\w+)")
 _EXTENDS = re.compile(r"\bclass\s+\w+(?:<[^>]*>)?\s+extends\s+([\w.]+)")
@@ -752,6 +753,7 @@ class Reader:
     model: str
     effort: str
     progress: Callable[[str], None] = lambda line: None
+    redact: Callable[[str], str] = lambda text: text
     answers: dict[Read, dict | None] = field(default_factory=dict)
     failures: dict[Read, str] = field(default_factory=dict)
     reads: int = 0
@@ -767,6 +769,8 @@ class Reader:
         def one(read: Read) -> None:
             started = time.monotonic()
             answer, how = self._read(read, suites, contract)
+            if read in self.failures:
+                how = f"{how}, {self.failures[read]}"
             with lock:
                 done[0] += 1
                 self.answers[read] = answer
@@ -789,7 +793,7 @@ class Reader:
             try:
                 prepare(read, suites, contract, bundle)
             except (OSError, ReadFailed) as exc:
-                self.failures[read] = str(exc)
+                self.failures[read] = self.redact(str(exc))
                 return None, "not staged"
             key = digest(bundle, read, self.model, self.effort)
             saved = self.saved.get(key)
@@ -821,7 +825,7 @@ class Reader:
                     continue
                 self.saved.put(key, read, answer)
                 return answer, "read"
-            self.failures[read] = reason
+            self.failures[read] = self.redact(reason)
             return None, "unread"
 
 

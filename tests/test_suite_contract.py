@@ -123,6 +123,44 @@ class TestFetch:
         with pytest.raises(ContractUnavailable):
             fetch_contract("https://gw.example/api/partition/v1/")
 
+    def test_a_service_whose_context_holds_the_version_is_read_from_its_root(self, monkeypatch):
+        seen = []
+
+        def urlopen(request, timeout):
+            seen.append(request.full_url)
+            if request.full_url.endswith("/v1/api-docs"):
+                raise urllib.error.HTTPError(request.full_url, 404, "Not Found", Message(), None)
+            return Answer(request.full_url)
+
+        monkeypatch.setattr(suite_contract.urllib.request, "urlopen", urlopen)
+
+        contract = fetch_contract("https://gw.example/api/workflow/v1/")
+
+        assert seen == [
+            "https://gw.example/api/workflow/v1/api-docs",
+            "https://gw.example/api/workflow/api-docs",
+        ]
+        assert contract["source"] == "https://gw.example/api/workflow/api-docs"
+
+    @pytest.mark.parametrize(
+        ("endpoint", "code"),
+        [("https://gw.example/api/workflow/v1/", 401), ("https://gw.example/api/legal/", 404)],
+    )
+    def test_only_a_missing_versioned_contract_is_looked_for_again(
+        self, monkeypatch, endpoint, code
+    ):
+        seen = []
+
+        def urlopen(request, timeout):
+            seen.append(request.full_url)
+            raise urllib.error.HTTPError(request.full_url, code, "No", Message(), None)
+
+        monkeypatch.setattr(suite_contract.urllib.request, "urlopen", urlopen)
+
+        with pytest.raises(ContractUnavailable):
+            fetch_contract(endpoint)
+        assert len(seen) == 1
+
     def test_an_answer_redirected_off_https_is_no_contract(self, monkeypatch):
         monkeypatch.setattr(
             suite_contract.urllib.request,
