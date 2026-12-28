@@ -489,7 +489,7 @@ def _review_records(
 ) -> dict:
     saved = Saved(cache_path(service or "service"))
     command = reviewer_command(model, effort)
-    reader = Reader(command, REVIEWER_HOME, saved, model, effort, progress)
+    reader = Reader(command, REVIEWER_HOME, saved, model, effort, progress, redactor(secrets))
     review = review_records(staged, rows, reader)
     saved.prune()
     names = list(staged)
