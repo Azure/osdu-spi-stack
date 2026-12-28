@@ -753,6 +753,7 @@ class Reader:
     model: str
     effort: str
     progress: Callable[[str], None] = lambda line: None
+    redact: Callable[[str], str] = lambda text: text
     answers: dict[Read, dict | None] = field(default_factory=dict)
     failures: dict[Read, str] = field(default_factory=dict)
     reads: int = 0
@@ -792,7 +793,7 @@ class Reader:
             try:
                 prepare(read, suites, contract, bundle)
             except (OSError, ReadFailed) as exc:
-                self.failures[read] = str(exc)
+                self.failures[read] = self.redact(str(exc))
                 return None, "not staged"
             key = digest(bundle, read, self.model, self.effort)
             saved = self.saved.get(key)
@@ -824,7 +825,7 @@ class Reader:
                     continue
                 self.saved.put(key, read, answer)
                 return answer, "read"
-            self.failures[read] = reason
+            self.failures[read] = self.redact(reason)
             return None, "unread"
 
 

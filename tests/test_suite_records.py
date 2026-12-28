@@ -33,6 +33,7 @@ from spi.suite_records import (
     shape_errors,
     verdict,
 )
+from spi.suite_report import redactor
 from spi.suite_review import add_suite, parse_closing, review_suites
 
 CONTRACT = [
@@ -485,6 +486,28 @@ class TestSaved:
         assert len(ran) == suite_records.ATTEMPTS and reader.answers[read] is None
         assert "not a list" in reader.failures[read]
         assert "unread, " in lines[0] and reader.failures[read] in lines[0]
+
+    def test_a_token_in_a_refused_answer_never_reaches_the_reason(
+        self, staged, tmp_path, monkeypatch
+    ):
+        token = "Bearer abcdefgh12345678"
+        test = {"test": "t", "runs": "yes", "intent": "x", "flags": [], "weak": "", "calls": []}
+        test["checks"] = [{"what": "x", "in": f"Authorization: {token}"}]
+        answer = {"tests": [test], "repeats": [], "not_compared": [], "twin_only": []}
+
+        def run_process(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(answer), "")
+
+        monkeypatch.setattr(suite_records, "run_process", run_process)
+        lines = []
+        saved = Saved(tmp_path / "s.json")
+        reader = Reader(["copilot"], "COPILOT_HOME", saved, "m", "e", lines.append, redactor())
+        read = Read("acceptance", "DeleteTests")
+
+        reader.run([read], staged, CONTRACT)
+
+        assert "check" in reader.failures[read]
+        assert "abcdefgh12345678" not in reader.failures[read] + lines[0]
 
 
 class TestClosing:
