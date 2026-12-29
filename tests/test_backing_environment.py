@@ -13,6 +13,7 @@ from typer.testing import CliRunner
 
 from spi import azure_infra, cli, deploy
 from spi.config import Config, Profile
+from spi.elastic import ElasticsearchVersionError
 from spi.images import ResolvedImage, image_lock_key, image_lock_names
 
 
@@ -949,6 +950,7 @@ class TestDeploySizing:
             },
         )
         monkeypatch.setattr(deploy, "ensure_namespaces", lambda: calls.append("cluster write"))
+        monkeypatch.setattr(deploy, "check_elasticsearch_upgrade", lambda: None)
         monkeypatch.setattr(deploy, "check_storage", lambda values: calls.append(("check", values)))
         monkeypatch.setattr(deploy, "apply_sizing", lambda values: calls.append(("write", values)))
         return calls
@@ -976,6 +978,20 @@ class TestDeploySizing:
         deploy.deploy_azure(Config.from_env("shared", profile=profile), sizing=sizing)
 
         assert written == expected
+
+    @pytest.mark.parametrize("profile", [Profile.CORE, Profile.MINIMAL])
+    def test_an_unreachable_elasticsearch_version_stops_before_any_cluster_write(
+        self, written, monkeypatch, profile
+    ):
+        def refuse():
+            raise ElasticsearchVersionError("cannot upgrade directly")
+
+        monkeypatch.setattr(deploy, "check_elasticsearch_upgrade", refuse)
+
+        with pytest.raises(ElasticsearchVersionError):
+            deploy.deploy_azure(Config.from_env("shared", profile=profile), sizing={})
+
+        assert written == []
 
     def test_a_preview_writes_no_sizing(self, written):
         deploy.deploy_azure(

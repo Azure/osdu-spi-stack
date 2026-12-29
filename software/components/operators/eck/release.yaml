@@ -17,7 +17,8 @@ spec:
   chart:
     spec:
       chart: eck-operator
-      version: "2.16.*"
+      # Exact, because a new operator can restart every Elasticsearch and Kibana pod.
+      version: "3.6.0"
       sourceRef:
         kind: HelmRepository
         name: elastic

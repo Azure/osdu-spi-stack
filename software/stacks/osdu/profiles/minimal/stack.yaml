@@ -210,6 +210,15 @@ spec:
         optional: true
   prune: true
   wait: true
+  # ECK sets no Ready condition, so without this an upgrade reads as healthy
+  # while its nodes are still rolling.
+  healthCheckExprs:
+    - apiVersion: elasticsearch.k8s.elastic.co/v1
+      kind: Elasticsearch
+      current: >-
+        has(status.phase) && status.phase == 'Ready' &&
+        status.observedGeneration == metadata.generation &&
+        status.version == spec.version
   timeout: 15m
 
 ---

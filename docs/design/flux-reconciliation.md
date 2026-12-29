@@ -133,6 +133,12 @@ kubectl logs job/schema-load -n osdu
 `spi load --dataset schemas --force` deletes the `schema-load` Job and
 reconciles `spi-osdu-schema-load` so Flux applies it again (ADR-040).
 
+`spi-elasticsearch` carries a `healthCheckExprs` entry because ECK publishes no
+`Ready` condition. The Kustomization is Ready once every node runs the declared
+version and ECK reports the cluster `Ready`. An upgrade that outlasts the
+timeout reports `HealthCheckFailed` until a later reconcile finds the roll
+finished.
+
 Timeouts are defined per Kustomization. Increasing a timeout can accommodate a
 slow rollout, but will not fix a missing Secret, bad image reference, or invalid
 manifest.
