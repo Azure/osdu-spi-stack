@@ -152,10 +152,11 @@ mirror alike (ADR-033).
 
 Elasticsearch limits which releases an upgrade can cross. A 9.1 or later node
 exits when its data was last opened by a version before 8.19, and ECK admits
-that change, so an environment on 8.18 takes a release with 8.19 first. No
-version can be downgraded, so rolling `stackVersion` back across an
-Elasticsearch change needs a reset. Two checks refuse a change Elasticsearch
-cannot make, and a new or reset environment starts at any version:
+that change, so an environment on 8.18 takes a release with 8.19 first and
+finishes that roll before it moves on. No version can be downgraded, so
+rolling `stackVersion` back across an Elasticsearch change needs a reset. Two
+checks refuse a change Elasticsearch cannot make, and a new or reset
+environment starts at any version:
 
 - **`spi up`** compares the running cluster with the version its release deploys
   (`src/spi/elastic.py`) and stops before any cluster write.

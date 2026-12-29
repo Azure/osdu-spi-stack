@@ -18,11 +18,18 @@ spec:
     - name: version-changes
       expression: object.spec.version != oldObject.spec.version
   variables:
-    # The oldest version any node still runs.
+    # The oldest version on any pod label, which a pod carries before it starts.
     - name: running
       expression: >-
         has(oldObject.status) && has(oldObject.status.version)
         ? oldObject.status.version : oldObject.spec.version
+    # ECK reports Ready only once every pod has joined the cluster.
+    - name: settled
+      expression: >-
+        has(oldObject.status) && has(oldObject.status.phase) &&
+        oldObject.status.phase == 'Ready' &&
+        has(oldObject.status.observedGeneration) &&
+        oldObject.status.observedGeneration == oldObject.metadata.generation
   validations:
     - expression: >-
         semver(object.spec.version).isLessThan(semver('9.1.0')) ||
@@ -30,6 +37,13 @@ spec:
       messageExpression: >-
         'Elasticsearch ' + variables.running + ' cannot upgrade directly to ' +
         object.spec.version + '; deploy a release with Elasticsearch 8.19 first'
+    - expression: >-
+        semver(object.spec.version).isLessThan(semver('9.1.0')) ||
+        !semver(oldObject.spec.version).isLessThan(semver('9.1.0')) ||
+        variables.settled
+      messageExpression: >-
+        'Elasticsearch has not finished moving to ' + oldObject.spec.version +
+        '; wait until it reports Ready before upgrading to ' + object.spec.version
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

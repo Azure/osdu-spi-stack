@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 
-from spi.shell import run_process
+from spi.shell import retry_transient_kubectl, run_process
 
 # Must match software/components/elasticsearch/cluster.yaml, which the wheel does not carry.
 ELASTICSEARCH_VERSION = "8.19.26"
@@ -36,11 +36,12 @@ def _parse(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("-")[0].split("."))
 
 
-def check_version_change(running: str, declared: str, target: str) -> None:
+def check_version_change(running: str, declared: str, target: str, *, settled: bool) -> None:
     """Refuse a change Elasticsearch cannot make to its data.
 
-    ``running`` is the oldest version any node runs, ``declared`` the version
-    the resource already asks for; they differ while a rolling upgrade is under way.
+    ``running`` is the oldest version on any pod, ``declared`` the version the
+    resource already asks for. A pod carries its version before it starts, so only
+    ``settled`` says that every node has opened its data at ``declared``.
     """
 
     if _parse(target) < _parse(declared):
@@ -55,26 +56,34 @@ def check_version_change(running: str, declared: str, target: str) -> None:
             "release with Elasticsearch 8.19 and wait for the upgrade to finish, or rebuild "
             "the environment with 'spi down' and 'spi up'"
         )
+    if _parse(declared) < _NINE_ONE <= _parse(target) and not settled:
+        raise ElasticsearchVersionError(
+            f"Elasticsearch has not finished moving to {declared}; wait until 'spi status' "
+            f"shows it Ready before deploying a release with {target}"
+        )
 
 
 def check_elasticsearch_upgrade() -> None:
     """Check the running cluster, if there is one; run before any cluster write."""
 
-    result = run_process(
-        [
-            "kubectl",
-            "get",
-            "elasticsearches.elasticsearch.k8s.elastic.co",
-            "-n",
-            "platform",
-            "--ignore-not-found",
-            "-o",
-            "json",
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+    result = retry_transient_kubectl(
+        lambda: run_process(
+            [
+                "kubectl",
+                "get",
+                "elasticsearches.elasticsearch.k8s.elastic.co",
+                "-n",
+                "platform",
+                "--ignore-not-found",
+                "-o",
+                "json",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        ),
+        description="Reading the Elasticsearch version",
     )
     if result.returncode != 0:
         detail = (result.stderr or "").strip()
@@ -86,5 +95,11 @@ def check_elasticsearch_upgrade() -> None:
         )
     for item in json.loads(result.stdout or "{}").get("items", []):
         declared = item["spec"]["version"]
-        running = (item.get("status") or {}).get("version") or declared
-        check_version_change(running, declared, ELASTICSEARCH_VERSION)
+        status = item.get("status") or {}
+        check_version_change(
+            status.get("version") or declared,
+            declared,
+            ELASTICSEARCH_VERSION,
+            settled=status.get("phase") == "Ready"
+            and status.get("observedGeneration") == item["metadata"]["generation"],
+        )

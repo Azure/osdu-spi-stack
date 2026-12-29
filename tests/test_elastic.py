@@ -40,7 +40,7 @@ COMPONENTS = REPO_ROOT / "software" / "components"
     ],
 )
 def test_a_reachable_version_is_accepted(running, declared, target):
-    check_version_change(running, declared, target)
+    check_version_change(running, declared, target, settled=True)
 
 
 @pytest.mark.parametrize(
@@ -57,7 +57,15 @@ def test_a_reachable_version_is_accepted(running, declared, target):
 )
 def test_an_unreachable_version_is_refused(running, declared, target, refusal):
     with pytest.raises(ElasticsearchVersionError, match=refusal):
-        check_version_change(running, declared, target)
+        check_version_change(running, declared, target, settled=True)
+
+
+@pytest.mark.parametrize(
+    ("declared", "target"),
+    [("8.18.2", "8.19.26"), ("8.19.26", "8.19.26"), ("9.6.0", "9.7.0")],
+)
+def test_an_unfinished_roll_only_holds_back_the_move_to_9_1(declared, target):
+    check_version_change(declared, declared, target, settled=False)
 
 
 def _kubectl(monkeypatch, *, returncode=0, stdout="", stderr=""):
@@ -70,11 +78,51 @@ def _kubectl(monkeypatch, *, returncode=0, stdout="", stderr=""):
 
 def test_the_running_cluster_is_compared_with_this_release(monkeypatch):
     monkeypatch.setattr(elastic, "ELASTICSEARCH_VERSION", "9.6.0")
-    item = {"spec": {"version": "8.19.26"}, "status": {"version": "8.18.2"}}
+    item = {
+        "metadata": {"generation": 1},
+        "spec": {"version": "8.19.26"},
+        "status": {"version": "8.18.2"},
+    }
     _kubectl(monkeypatch, stdout=json.dumps({"items": [item]}))
 
     with pytest.raises(ElasticsearchVersionError, match="8.18.2 cannot upgrade directly"):
         elastic.check_elasticsearch_upgrade()
+
+
+# The last pod carries the 8.19 label while it is still Pending on 8.18 data.
+@pytest.mark.parametrize(
+    "status",
+    [
+        {"version": "8.19.26", "phase": "ApplyingChanges", "observedGeneration": 2},
+        {"version": "8.19.26", "phase": "Ready", "observedGeneration": 1},
+        {"version": "8.19.26"},
+    ],
+    ids=["rolling", "stale-status", "no-phase"],
+)
+def test_9_1_waits_for_the_8_19_roll_to_finish(monkeypatch, status):
+    monkeypatch.setattr(elastic, "ELASTICSEARCH_VERSION", "9.6.0")
+    item = {"metadata": {"generation": 2}, "spec": {"version": "8.19.26"}, "status": status}
+    _kubectl(monkeypatch, stdout=json.dumps({"items": [item]}))
+
+    with pytest.raises(ElasticsearchVersionError, match="has not finished moving to 8.19.26"):
+        elastic.check_elasticsearch_upgrade()
+
+    item["status"] = {"version": "8.19.26", "phase": "Ready", "observedGeneration": 2}
+    _kubectl(monkeypatch, stdout=json.dumps({"items": [item]}))
+    elastic.check_elasticsearch_upgrade()
+
+
+def test_a_transient_api_error_is_retried(monkeypatch):
+    replies = [
+        SimpleNamespace(returncode=1, stdout="", stderr="context deadline exceeded"),
+        SimpleNamespace(returncode=0, stdout='{"items": []}', stderr=""),
+    ]
+    monkeypatch.setattr(elastic, "run_process", lambda *_, **__: replies.pop(0))
+    monkeypatch.setattr("spi.shell.time.sleep", lambda _: None)
+
+    elastic.check_elasticsearch_upgrade()
+
+    assert replies == []
 
 
 @pytest.mark.parametrize(
