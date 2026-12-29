@@ -29,8 +29,9 @@ import shutil
 import tempfile
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable, Mapping
@@ -775,7 +776,7 @@ class Reader:
                 done[0] += 1
                 self.answers[read] = answer
                 twin = f" beside {read.twin}" if read.twin else ""
-                again = " again" if read.round > 1 else ""
+                again = {1: "", 2: " again"}.get(read.round, " a third time")
                 self.progress(
                     f"{done[0]}/{total} {read.suite} {read.cls}{twin}{again}: {how} "
                     f"({time.monotonic() - started:.0f} s)"
@@ -1005,12 +1006,52 @@ def _records(answer: Mapping | None) -> dict[str, dict]:
     return {test["test"]: test for test in (answer or {}).get("tests", [])}
 
 
+def _checked(record: Mapping | None) -> frozenset[str]:
+    """What a record checks, so two reads that only write a field's path differently agree."""
+
+    found = set()
+    for check in (record or {}).get("checks", []):
+        what = check["what"].lower()
+        kind, _, name = what.partition(" ")
+        if what == "header content-type":
+            what = CONTENT_TYPE
+        elif kind in ("field", "count", "absence"):
+            what = f"{kind} {name.rpartition('.')[2]}"
+        found.add(what)
+    return frozenset(found)
+
+
+def disputed(first: Mapping | None, second: Mapping | None) -> bool:
+    """Whether two reads of a class disagree on what any of its tests checks."""
+
+    if first is None or second is None:
+        return False
+    ours, theirs = _records(first), _records(second)
+    return any(_checked(ours.get(test)) != _checked(theirs.get(test)) for test in ours | theirs)
+
+
+def settled(answers: Mapping[Read, dict | None], read: Read) -> dict | None:
+    """The first read, with each test's record taken from the read nearest what two of three check."""
+
+    first = answers.get(read)
+    others = [answers.get(replace(read, round=number)) for number in (2, 3)]
+    if first is None or any(other is None for other in others):
+        return first
+    tests = []
+    for test, record in _records(first).items():
+        reads = [record, *(r for o in others if (r := _records(o).get(test)) is not None)]
+        counted = Counter(what for r in reads for what in _checked(r))
+        agreed = {what for what, times in counted.items() if times > 1}
+        tests.append(min(reads, key=lambda r: len(_checked(r) ^ agreed)))
+    return {**first, "tests": tests}
+
+
 def review_records(
     suites: Mapping[str, Suite],
     contract_rows: list[dict],
     reader: Reader,
 ) -> dict:
-    """Read every class, confirm every pair with a repeat, and derive the review's facts."""
+    """Read every class, confirm every pair with a repeat, settle disputes, and derive the facts."""
 
     first, pairs = plan(suites)
     reader.run(first, suites, contract_rows)
@@ -1028,6 +1069,12 @@ def review_records(
                     Read(REFERENCE, twin, name, cls, 2),
                 ]
     reader.run(confirm, suites, contract_rows)
+    third = [
+        replace(read, round=3)
+        for read in confirm
+        if disputed(reader.answers.get(replace(read, round=1)), reader.answers.get(read))
+    ]
+    reader.run(third, suites, contract_rows)
     return derive(suites, contract_rows, pairs, reader)
 
 
@@ -1041,9 +1088,10 @@ def derive(
     answers = reader.answers
     records: dict[str, dict[str, dict]] = {}
     unread: dict[str, list[str]] = {}
-    for read, answer in answers.items():
+    for read in answers:
         if read.round != 1:
             continue
+        answer = settled(answers, read)
         if answer is None:
             unread.setdefault(read.suite, [])
             if read.cls not in unread[read.suite]:
@@ -1101,7 +1149,8 @@ def derive(
         classes = []
         for cls in sorted(class_tests(suites[name].facts)):
             twin = matched.get(cls, "")
-            own = [answers.get(Read(name, cls, REFERENCE if twin else "", twin, r)) for r in (1, 2)]
+            mine = Read(name, cls, REFERENCE if twin else "", twin)
+            own = [settled(answers, mine), answers.get(replace(mine, round=2))]
             theirs = [answers.get(Read(REFERENCE, twin, name, cls, r)) for r in (1, 2)]
             confirmed = Read(name, cls, REFERENCE, twin, 2) in answers
             own_reads = own if confirmed else own[:1]

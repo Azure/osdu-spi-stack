@@ -77,6 +77,7 @@ The reviewer reads one test class at a time and writes a record for each test. C
 | `keep` | Any other test |
 
 - **Confirming read.** Both classes of a pair are read, each comparing itself with the other. When a pair has a test on the first two verdicts, both classes are read again. A check that any of the four reads assigns to this test alone counts against covering it.
+- **Third read.** When the two reads of a class disagree on what one of its tests checks, the class is read a third time. Each test then keeps the record nearest the checks that at least two of the three reads list; with no third answer, the first read stands. Reads that only write a field's path differently (`field id`, `field records.id`) agree. The verdicts still rest on the first four reads.
 - **Classes.** A class is listed as one that can stop only when no test in it is `keep`. The page separates classes that lose nothing from classes that lose a content-type check. The list is a proposal: the CLI edits no descriptor, and a person confirms each pair against its source before excluding the class.
 
 ### Saved records
