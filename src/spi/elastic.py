@@ -21,7 +21,7 @@ import json
 from spi.shell import retry_transient_kubectl, run_process
 
 # Must match software/components/elasticsearch/cluster.yaml, which the wheel does not carry.
-ELASTICSEARCH_VERSION = "8.19.26"
+ELASTICSEARCH_VERSION = "9.6.0"
 
 # The rule software/components/operators/eck/upgrade-path.yaml enforces in the cluster.
 _NINE_ONE = (9, 1)

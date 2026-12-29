@@ -8,7 +8,7 @@ metadata:
     app.kubernetes.io/managed-by: osdu-spi-stack
 spec:
   # Must match ELASTICSEARCH_VERSION in src/spi/elastic.py and the Kibana version.
-  version: 8.19.26
+  version: 9.6.0
   # Deployment Safeguards denies Services with identical selectors, which
   # ECK's default http and transport Services have. Each gets its own
   # discriminator label, and the pod template carries both.
