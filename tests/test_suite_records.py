@@ -7,6 +7,7 @@
 import json
 import stat
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -25,11 +26,13 @@ from spi.suite_records import (
     callers,
     closure,
     determination,
+    disputed,
     pair,
     placed,
     prepare,
     read_whole,
     review_records,
+    settled,
     shape_errors,
     verdict,
 )
@@ -298,6 +301,73 @@ class TestDerived:
         assert verdict("t", [None], [theirs]) == KEEP
         assert verdict("t", [_answer("I", [_record("t")], [_repeat("t", "t")])], [None]) == KEEP
         assert verdict("t", [silent], [theirs]) == SENDS_NOTHING
+        assert verdict("t", [silent, other], [theirs, theirs]) == KEEP
+
+
+class TestSettled:
+    READ = Read("integration", "TestInfo", "acceptance", "InfoTests")
+
+    def _reads(self, *checks):
+        return {
+            replace(self.READ, round=number): None
+            if held is None
+            else _answer("TestInfo", [_record("t", checks=held)], [_repeat("t", "t")])
+            for number, held in enumerate(checks, start=1)
+        }
+
+    def _chosen(self, *checks):
+        answer = settled(self._reads(*checks), self.READ)
+        assert answer is not None
+        [record] = answer["tests"]
+        return tuple(check["what"] for check in record["checks"])
+
+    @pytest.mark.parametrize(
+        ("reads", "expected"),
+        [
+            ((("status",), ("status", "field a"), ("status", "field a")), ("status", "field a")),
+            ((("status",), ("status", "field a"), ("status",)), ("status",)),
+            # No two agree: the one nearest what two of the three check.
+            (
+                (("field a",), ("status", "field a", "field b"), ("status", "field b", "field c")),
+                ("status", "field a", "field b"),
+            ),
+            ((("status",), ("field a",), ("field b",)), ("status",)),
+            ((("status", "field a"), ("status",), None), ("status", "field a")),
+            ((("status",), ("status", "field a")), ("status",)),
+            ((("field a.id",), ("field b.id",), ("field b.id",)), ("field b.id",)),
+            ((("status",), ("field id",), ("field b.id",)), ("field id",)),
+            # `field id` could be either path, so it supports neither.
+            ((("field a.id",), ("field id",), ("field b.id",)), ("field a.id",)),
+        ],
+    )
+    def test_a_test_keeps_the_record_two_of_three_reads_support(self, reads, expected):
+        assert self._chosen(*reads) == expected
+
+    def test_an_unread_class_stays_unread(self):
+        assert settled(self._reads(None, ("status",), ("status",)), self.READ) is None
+
+    @pytest.mark.parametrize(
+        ("first", "second", "expected"),
+        [
+            (("field records.id",), ("field id",), False),
+            (("header Content-Type",), ("content type",), False),
+            (("field id", "status"), ("status", "field id"), False),
+            (("field id",), ("absence id",), True),
+            (("field user.id",), ("field project.id",), True),
+            (("field id",), ("field data.user.id",), False),
+            (("field id", "field user.id"), ("field user.id",), True),
+            (("status",), ("status", "field id"), True),
+        ],
+    )
+    def test_reads_dispute_a_test_only_on_what_it_checks(self, first, second, expected):
+        one, two = self._reads(first, second).values()
+        assert disputed(one, two) is expected
+
+    def test_a_test_one_read_leaves_out_is_disputed_even_when_it_checks_nothing(self):
+        one = _answer("TestInfo", [_record("t"), _record("u", runs="empty")])
+        two = _answer("TestInfo", [_record("t")])
+
+        assert disputed(one, two) and disputed(two, one)
 
 
 class FakeReader(Reader):
@@ -390,6 +460,113 @@ class TestReview:
 
         [entry] = review["repeats"]["integration"]
         assert {t["test"]: t["verdict"] for t in entry["tests"]}["deletes"] == KEEP
+
+    def test_a_read_that_drops_checks_is_outvoted_by_a_third(self, staged, tmp_path):
+        full = ("status", "field version", "field branch")
+        table = _table()
+        short = table[("integration", "TestDelete")]
+        whole = {**short, "tests": [_record("deletes", checks=full), *short["tests"][1:]]}
+        table[("integration", "TestDelete", 2)] = whole
+        table[("integration", "TestDelete", 3)] = whole
+        reader = FakeReader(table, Saved(tmp_path / "saved.json"))
+
+        review = review_records(staged, CONTRACT, reader)
+
+        assert [(r.suite, r.cls) for r in reader.asked if r.round == 3] == [
+            ("integration", "TestDelete")
+        ]
+        assert review["records"]["integration"]["TestDelete.deletes"]["checks"] == list(full)
+        rows = {row["id"]: row["suites"] for row in review["rows"]}
+        assert rows["DELETE /records/{id} :: 204"]["integration"] == {
+            "grade": 2,
+            "tests": ["TestDelete.deletes"],
+        }
+
+    def test_a_test_only_the_first_read_calls_silent_is_not(self, staged, tmp_path):
+        table = _table()
+        first = table[("integration", "TestDelete")]
+        runs = {**first, "tests": [*first["tests"][:2], _record("own")]}
+        silent = {**first, "tests": [*first["tests"][:2], _record("own", runs="empty")]}
+        table[("integration", "TestDelete", 1)] = silent
+        table[("integration", "TestDelete", 2)] = runs
+        table[("integration", "TestDelete", 3)] = runs
+        reader = FakeReader(table, Saved(tmp_path / "saved.json"))
+
+        review = review_records(staged, CONTRACT, reader)
+
+        [entry] = review["repeats"]["integration"]
+        assert {t["test"]: t["verdict"] for t in entry["tests"]}["own"] == KEEP
+        assert review["silent"] == {"integration": ["TestDelete.silent"]}
+
+    def test_a_test_the_first_read_sees_running_is_never_outvoted_into_silence(
+        self, staged, tmp_path
+    ):
+        table = _table()
+        first = table[("integration", "TestDelete")]
+        silent = {**first, "tests": [*first["tests"][:2], _record("own", runs="empty")]}
+        table[("integration", "TestDelete", 2)] = silent
+        table[("integration", "TestDelete", 3)] = silent
+        reader = FakeReader(table, Saved(tmp_path / "saved.json"))
+
+        review = review_records(staged, CONTRACT, reader)
+
+        [entry] = review["repeats"]["integration"]
+        assert {t["test"]: t["verdict"] for t in entry["tests"]}["own"] == KEEP
+        assert entry["group"] == KEEP
+        assert review["records"]["integration"]["TestDelete.own"]["runs"] == "empty"
+
+    def test_a_test_only_the_third_read_sees_running_is_kept(self, staged, tmp_path):
+        table = _table()
+        first = table[("integration", "TestDelete")]
+        silent = [*first["tests"][:2], _record("own", runs="empty")]
+        table[("integration", "TestDelete", 1)] = {**first, "tests": silent}
+        table[("integration", "TestDelete", 2)] = {
+            **first,
+            "tests": [_record("deletes", checks=("status", "field id")), *silent[1:]],
+        }
+        table[("integration", "TestDelete", 3)] = first
+        reader = FakeReader(table, Saved(tmp_path / "saved.json"))
+
+        review = review_records(staged, CONTRACT, reader)
+
+        [entry] = review["repeats"]["integration"]
+        assert {t["test"]: t["verdict"] for t in entry["tests"]}["own"] == KEEP
+
+    @pytest.mark.parametrize("later", ["both", "second", "neither"])
+    def test_a_test_the_first_read_leaves_out_is_kept(self, staged, tmp_path, later):
+        table = _table()
+        whole = table[("integration", "TestDelete")]
+        short = {**whole, "tests": whole["tests"][:2], "repeats": whole["repeats"][:1]}
+        assert shape_errors(short) == []
+        table[("integration", "TestDelete", 1)] = short
+        table[("integration", "TestDelete", 2)] = short if later == "neither" else whole
+        table[("integration", "TestDelete", 3)] = whole if later == "both" else short
+        reader = FakeReader(table, Saved(tmp_path / "saved.json"))
+
+        review = review_records(staged, CONTRACT, reader)
+
+        [entry] = review["repeats"]["integration"]
+        assert {t["test"]: t["verdict"] for t in entry["tests"]}["own"] == KEEP
+        assert entry["group"] == KEEP
+        assert ("TestDelete.own" in review["records"]["integration"]) == (later == "both")
+        rows = {row["id"]: row["suites"] for row in review["rows"]}
+        found = rows["DELETE /records/{id} :: 204"]["integration"]["tests"]
+        assert ("TestDelete.own" in found) == (later == "both")
+
+    def test_reads_that_only_name_a_field_differently_are_not_read_a_third_time(
+        self, staged, tmp_path
+    ):
+        table = _table()
+        first = table[("acceptance", "DeleteTests")]
+        reads = _record(
+            "reads", calls=[_call(verb="GET", status=(200,))], checks=("field records.id",)
+        )
+        table[("acceptance", "DeleteTests", 2)] = {**first, "tests": [first["tests"][0], reads]}
+        reader = FakeReader(table, Saved(tmp_path / "saved.json"))
+
+        review_records(staged, CONTRACT, reader)
+
+        assert {r.round for r in reader.asked} == {1, 2}
 
     def test_without_a_client_map_no_test_is_called_covered(self, staged, tmp_path):
         (staged["acceptance"].root / "pom.xml").write_text(

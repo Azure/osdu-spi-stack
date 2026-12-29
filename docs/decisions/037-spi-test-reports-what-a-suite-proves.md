@@ -73,11 +73,12 @@ The reviewer reads one test class at a time and writes a record for each test. C
 |---|---|
 | `covered` | Same input, and no read lists a check that only this test makes |
 | `covered but for content type` | Same, except for a check of the response's content type |
-| `sends nothing` | `runs` is anything but `yes` |
+| `sends nothing` | `runs` is anything but `yes` in every read of the test |
 | `keep` | Any other test |
 
 - **Confirming read.** Both classes of a pair are read, each comparing itself with the other. When a pair has a test on the first two verdicts, both classes are read again. A check that any of the four reads assigns to this test alone counts against covering it.
-- **Classes.** A class is listed as one that can stop only when no test in it is `keep`. The page separates classes that lose nothing from classes that lose a content-type check. The list is a proposal: the CLI edits no descriptor, and a person confirms each pair against its source before excluding the class.
+- **Third read.** When the two reads of a class disagree on what one of its tests checks, the class is read a third time. Each test then keeps the record nearest the checks that at least two of the three reads list; with no third answer, the first read stands. A test the first read leaves out is added when both later reads hold it. Reads that only shorten a field's path (`field id` for `field records.id`) agree. The settled record is what the page shows, and it never makes a test safer to drop: the verdicts still rest on the first four reads.
+- **Classes.** A class is listed as one that can stop only when no test in it is `keep`. A reported test that the first read leaves out stays on the list, as `keep` unless the later reads say it sends nothing. The page separates classes that lose nothing from classes that lose a content-type check. The list is a proposal: the CLI edits no descriptor, and a person confirms each pair against its source before excluding the class.
 
 ### Saved records
 
