@@ -62,13 +62,14 @@ FACTS = """- `BaseAcceptanceTests(userTypes, serviceTypes)` sets the default use
   of `userTypes` and the default service to the first entry of `serviceTypes`.
   `send(path, method, ...)` without a user or service uses those defaults.
 - Each client (`StorageClient`, `LegalTagsClient`, `EntitlementsClient`, ...) is built with a
-  user type and sends every request with that user's token.
+  user type and sends every request with that user's token, except `getSwagger` and
+  `getApiDocs`, which send no `Authorization` header: their caller is `none`.
 - A user type `X` takes its token from the environment variable `X_TOKEN`
   (`UserTokens.tokenVariableName`): `PRIVILEGED_USER` reads `PRIVILEGED_USER_TOKEN`.
 - Every request first gets `data-partition-id`, `content-type` and `correlation-id`, then
-  `Authorization` for its user, then each entry of the extra-headers map is applied with
-  `setHeader`, so an extra header replaces the default of the same name, and an empty value
-  is sent as an empty header, not left out.
+  `Authorization` for its user (not on those two), then each entry of the extra-headers map
+  is applied with `setHeader`, so an extra header replaces the default of the same name, and
+  an empty value is sent as an empty header, not left out.
 - A client method that gets a status outside 2xx throws `ClientException`, which carries the
   status and the parsed error body (`code`, `reason`, `message`).
 - `methods` gives the verb and path of each client method, relative to the service's base
