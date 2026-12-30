@@ -60,6 +60,7 @@ FLAGS = (
 )
 RUNS = ("yes", "excluded", "disabled", "setting off", "empty")
 ROLES = ("under test", "setup", "read back", "cleanup")
+PARTITION_HEADER = ("sent", "blank", "none")
 AGAINST = ("constant", "request value", "caller identity", "another response field", "any 2xx")
 _WHAT = re.compile(
     r"(status|error code|reason|message|content type|count .+|absence .+|state read back"
@@ -150,6 +151,9 @@ For each test:
   - `grade`, only on a call `under test`: the most the test proves about it. `S0` nothing, `S1`
     the status, `S2` something in the response body or a header, `S3` state read back after a
     write. A content type check alone does not raise `S1` to `S2`.
+  - `partition`, only on a call `under test`: `sent` when the request carries a
+    `data-partition-id` header, whether the test, a helper or the client jar adds it; `blank`
+    when it goes out empty; `none` when the request goes without it.
 - `checks`: a list with what the test asserts on the calls `under test` and `read back`, in
   the order they run. Each is `{{"what": ..., "against": ..., "in": ...}}`.
   - A check counts wherever it is made: in the method, in a helper of the suite, or in a class
@@ -203,7 +207,10 @@ COMPARE = """Then compare with `{twin}`:
     `{twin}` is the counterpart of at most one test.
   - `same_input`: true when both send the call under test with the same caller (compare
     through the callers files), verb, path, and parameter, header and body field names, and to
-    the same end: the same kind of valid or invalid value. Null when `twin` is null.
+    the same end: the same kind of valid or invalid value. False when their `partition` values
+    differ, or when one test is about a header being left out and the other sends that header.
+    Any other difference in a default `content-type` or `correlation-id` does not count. Null
+    when `twin` is null.
   - `checks_only_here` and `checks_only_twin`: lists of the checks, as `what` strings, that one
     makes on its calls `under test` and `read back` and the other does not. Checks inside
     helpers count. An exact status is a check that `any 2xx` is not: write it as
@@ -595,6 +602,8 @@ def _test_errors(test: Mapping) -> list[str]:
             errors.append(f"{name}: status is not a list of numbers")
         if call.get("role") == "under test" and call.get("grade") not in ("S0", "S1", "S2", "S3"):
             errors.append(f"{name}: a call under test has no grade")
+        if call.get("role") == "under test" and call.get("partition") not in PARTITION_HEADER:
+            errors.append(f"{name}: partition is {call.get('partition')!r}")
     for check in checks:
         what = check.get("what")
         if (
@@ -919,6 +928,18 @@ def _extra(entry: Mapping | None, checks: str) -> set[str] | None:
     return set(entry.get(checks) or [])
 
 
+def _partition_differs(test: str, own: list[dict | None], twins: list[dict | None]) -> bool:
+    """Whether any read of a test and any read of its counterpart differ on the partition header."""
+
+    held = [_records(answer).get(test) for answer in own]
+    for answer in twins:
+        entries = (answer or {}).get("repeats", [])
+        twin = next((e["test"] for e in entries if e.get("twin") == test), None)
+        held.append(_records(answer).get(twin) if twin else None)
+    sent = {frozenset(c["partition"] for c in _under_test(r)) for r in held if r}
+    return len(sent) > 1
+
+
 def verdict(test: str, own: list[dict | None], twins: list[dict | None]) -> str:
     """One test's verdict from every read of its class and of its counterpart."""
 
@@ -938,7 +959,7 @@ def verdict(test: str, own: list[dict | None], twins: list[dict | None]) -> str:
         assert answer is not None
         entry = next((e for e in answer["repeats"] if e.get("twin") == test), None)
         opinions.append(_extra(entry, "checks_only_twin"))
-    if any(opinion is None for opinion in opinions):
+    if any(opinion is None for opinion in opinions) or _partition_differs(test, own, twins):
         return KEEP
     lost = set().union(*[o for o in opinions if o is not None])
     if not lost:
@@ -946,7 +967,7 @@ def verdict(test: str, own: list[dict | None], twins: list[dict | None]) -> str:
     return COVERED_BUT_CONTENT_TYPE if lost == {CONTENT_TYPE} else KEEP
 
 
-def _lost(test: str, chosen: str, own: dict | None) -> str:
+def _lost(test: str, chosen: str, own: dict | None, partition_differs: bool = False) -> str:
     if chosen == COVERED:
         return "Nothing."
     if chosen == COVERED_BUT_CONTENT_TYPE:
@@ -958,6 +979,8 @@ def _lost(test: str, chosen: str, own: dict | None) -> str:
         return "Unknown: the class could not be read."
     if not entry or not entry.get("twin"):
         return "Everything: no reference test sends this request."
+    if partition_differs:
+        return "The reference test differs on the data-partition-id header."
     if entry.get("same_input") is not True:
         return "The reference test sends different input."
     only = ", ".join(entry.get("checks_only_here") or [])
@@ -1201,7 +1224,9 @@ def derive(
                         "test": test,
                         "twin": entry.get("twin") or "",
                         "verdict": chosen,
-                        "lost": _lost(test, chosen, own[0]),
+                        "lost": _lost(
+                            test, chosen, own[0], _partition_differs(test, own_reads, their_reads)
+                        ),
                     }
                 )
             classes.append(

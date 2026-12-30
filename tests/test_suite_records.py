@@ -46,10 +46,17 @@ CONTRACT = [
 ]
 
 
-def _call(role="under test", verb="DELETE", path="/records/{id}", status=(204,), grade="S1"):
+def _call(
+    role="under test",
+    verb="DELETE",
+    path="/records/{id}",
+    status=(204,),
+    grade="S1",
+    partition="sent",
+):
     call = {"role": role, "verb": verb, "path": path, "query": [], "headers": [], "body": []}
     call.update(status=list(status), caller="TOKEN", via="client", traced="source")
-    return {**call, "grade": grade} if role == "under test" else call
+    return {**call, "grade": grade, "partition": partition} if role == "under test" else call
 
 
 def _record(test, runs="yes", calls=None, checks=("status",), weak=None):
@@ -234,6 +241,7 @@ class TestShape:
             ({"calls": [{**_call(), "path": "records"}]}, "path is"),
             ({"calls": [_call(role="setup")]}, "no call under test"),
             ({"calls": [{**_call(), "status": "204"}]}, "status is not a list"),
+            ({"calls": [_call(partition=None)]}, "partition is None"),
         ],
     )
     def test_a_record_out_of_shape_is_refused(self, broken, error):
@@ -291,6 +299,22 @@ class TestDerived:
         theirs = _answer("A", [_record("t")], [_repeat("t", "t", there=there)])
 
         assert verdict("t", [own, own], [clean, theirs]) == expected
+
+    @pytest.mark.parametrize("odd", range(4))
+    def test_a_partition_header_any_read_finds_different_keeps_the_test(self, odd):
+        reads = [
+            _answer(
+                "C",
+                [_record("t", calls=[_call(partition="none" if i == odd else "sent")])],
+                [_repeat("t", "t")],
+            )
+            for i in range(4)
+        ]
+        assert verdict("t", reads[:2], reads[2:]) == KEEP
+
+    def test_two_tests_that_both_leave_the_partition_header_out_still_repeat(self):
+        read = _answer("C", [_record("t", calls=[_call(partition="none")])], [_repeat("t", "t")])
+        assert verdict("t", [read, read], [read, read]) == COVERED
 
     def test_different_input_an_unread_class_or_a_silent_test_is_never_covered(self):
         theirs = _answer("A", [_record("t")], [_repeat("t", "t")])
@@ -460,6 +484,25 @@ class TestReview:
 
         [entry] = review["repeats"]["integration"]
         assert {t["test"]: t["verdict"] for t in entry["tests"]}["deletes"] == KEEP
+
+    def test_a_test_that_leaves_the_partition_header_out_is_kept_and_says_why(
+        self, staged, tmp_path
+    ):
+        table = _table()
+        first = table[("integration", "TestDelete")]
+        bare = _record("deletes", calls=[_call(partition="none")])
+        table[("integration", "TestDelete")] = {**first, "tests": [bare, *first["tests"][1:]]}
+        reader = FakeReader(table, Saved(tmp_path / "saved.json"))
+
+        review = review_records(staged, CONTRACT, reader)
+
+        [entry] = review["repeats"]["integration"]
+        found = {t["test"]: (t["verdict"], t["lost"]) for t in entry["tests"]}
+        assert found["deletes"] == (
+            KEEP,
+            "The reference test differs on the data-partition-id header.",
+        )
+        assert found["own"] == (KEEP, "Everything: no reference test sends this request.")
 
     def test_a_read_that_drops_checks_is_outvoted_by_a_third(self, staged, tmp_path):
         full = ("status", "field version", "field branch")
