@@ -6,7 +6,7 @@ metadata:
   labels:
     app.kubernetes.io/managed-by: osdu-spi-stack
 spec:
-  version: 8.19.26
+  version: 9.6.0
   count: 1
   elasticsearchRef:
     name: elasticsearch
