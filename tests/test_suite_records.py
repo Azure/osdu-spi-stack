@@ -329,6 +329,17 @@ class TestDerived:
         )
         assert verdict("t", [first], [second]) == expected
 
+    @pytest.mark.parametrize(("shown", "other"), [("sent", "none"), ("none", "sent")])
+    def test_every_counterpart_the_reads_name_is_compared(self, shown, other):
+        bare = _record("t", calls=[_call(partition="none")])
+        theirs = [
+            _record("a", calls=[_call(partition=shown)]),
+            _record("b", calls=[_call(partition=other)]),
+        ]
+        own = _answer("I", [bare], [_repeat("t", "a")])
+        twin = _answer("A", theirs, [_repeat("a", None), _repeat("b", "t")])
+        assert verdict("t", [own], [twin]) == KEEP
+
     def test_two_tests_that_both_leave_the_partition_header_out_still_repeat(self):
         read = _answer("C", [_record("t", calls=[_call(partition="none")])], [_repeat("t", "t")])
         assert verdict("t", [read, read], [read, read]) == COVERED

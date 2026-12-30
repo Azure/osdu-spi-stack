@@ -936,13 +936,15 @@ def _partition_sent(record: Mapping) -> tuple[str, ...]:
 
 
 def _partition_differs(test: str, own: list[dict | None], twins: list[dict | None]) -> bool:
-    """Whether any read of a test and any read of its counterpart differ on the partition header."""
+    """Whether any read of a test and any read of its counterpart differ on the partition header.
 
+    Reads can name different counterparts; every one named is compared.
+    """
+
+    named = {e.get("twin") for a in own if a for e in a["repeats"] if e.get("test") == test}
+    named |= {e["test"] for a in twins if a for e in a["repeats"] if e.get("twin") == test}
     held = [_records(answer).get(test) for answer in own]
-    for answer in twins:
-        entries = (answer or {}).get("repeats", [])
-        twin = next((e["test"] for e in entries if e.get("twin") == test), None)
-        held.append(_records(answer).get(twin) if twin else None)
+    held += [_records(answer).get(twin) for answer in twins for twin in named if twin]
     return len({_partition_sent(record) for record in held if record}) > 1
 
 
