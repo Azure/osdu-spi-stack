@@ -6,7 +6,7 @@ metadata:
   labels:
     app.kubernetes.io/managed-by: osdu-spi-stack
 spec:
-  version: 8.18.2
+  version: 8.19.26
   count: 1
   elasticsearchRef:
     name: elasticsearch
@@ -42,7 +42,7 @@ spec:
               memory: 512Mi
             limits:
               cpu: "1"
-              memory: 1Gi
+              memory: 2Gi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

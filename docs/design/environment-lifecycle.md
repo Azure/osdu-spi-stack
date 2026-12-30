@@ -150,6 +150,20 @@ pass moves canonical images during an upgrade, but the bump pins only the
 stack-definition axis. Weekday refreshes advance every canonical, Azure and
 mirror alike (ADR-033).
 
+Elasticsearch limits which releases an upgrade can cross. A 9.1 or later node
+exits when its data was last opened by a version before 8.19, and ECK admits
+that change, so an environment on 8.18 takes a release with 8.19 first and
+finishes that roll before it moves on. No version can be downgraded, so
+rolling `stackVersion` back across an Elasticsearch change needs a reset. Two
+checks refuse a change Elasticsearch cannot make, and a new or reset
+environment starts at any version:
+
+- **`spi up`** compares the running cluster with the version its release deploys
+  (`src/spi/elastic.py`) and stops before any cluster write.
+- **The `elasticsearch-upgrade-path` admission policy** denies the update when
+  Flux applies it, which covers `spi reconcile` and a source that tracks a
+  branch. The cluster keeps running its current version.
+
 After the flag clears, each verb polls `spi status --json` for up to 5
 minutes until it reports deployable. A Kustomization with `wait: true`
 reports Progressing for a few seconds on every interval reconcile, and a

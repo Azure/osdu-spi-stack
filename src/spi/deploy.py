@@ -43,6 +43,7 @@ from .bootstrap import (
 from .config import Config, IngressMode, Profile
 from .console import console, display_result, display_yaml
 from .deploy_record import upsert_deploy_record
+from .elastic import check_elasticsearch_upgrade
 from .environment import Declared
 from .images import (
     ImageResolutionError,
@@ -681,6 +682,8 @@ def deploy_azure(
     if dry_run:
         return
 
+    if config.profile is not Profile.BARE:
+        check_elasticsearch_upgrade()
     sizes = sizing is not None and config.profile is Profile.CORE
     if sizes:
         check_storage(sizing)
