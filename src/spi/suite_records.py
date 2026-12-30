@@ -928,6 +928,13 @@ def _extra(entry: Mapping | None, checks: str) -> set[str] | None:
     return set(entry.get(checks) or [])
 
 
+def _partition_sent(record: Mapping) -> tuple[str, ...]:
+    """The partition header of each call under test, in order; one value when they all agree."""
+
+    sent = tuple(call["partition"] for call in _under_test(record))
+    return sent if len(set(sent)) > 1 else sent[:1]
+
+
 def _partition_differs(test: str, own: list[dict | None], twins: list[dict | None]) -> bool:
     """Whether any read of a test and any read of its counterpart differ on the partition header."""
 
@@ -936,8 +943,7 @@ def _partition_differs(test: str, own: list[dict | None], twins: list[dict | Non
         entries = (answer or {}).get("repeats", [])
         twin = next((e["test"] for e in entries if e.get("twin") == test), None)
         held.append(_records(answer).get(twin) if twin else None)
-    sent = {frozenset(c["partition"] for c in _under_test(r)) for r in held if r}
-    return len(sent) > 1
+    return len({_partition_sent(record) for record in held if record}) > 1
 
 
 def verdict(test: str, own: list[dict | None], twins: list[dict | None]) -> str:

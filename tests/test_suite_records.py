@@ -312,6 +312,23 @@ class TestDerived:
         ]
         assert verdict("t", reads[:2], reads[2:]) == KEEP
 
+    @pytest.mark.parametrize(
+        ("own", "twin", "expected"),
+        [
+            (("none", "sent"), ("sent", "none"), KEEP),
+            (("none", "sent"), ("none", "sent"), COVERED),
+            (("sent", "sent"), ("sent",), COVERED),
+        ],
+    )
+    def test_the_partition_header_is_compared_call_by_call(self, own, twin, expected):
+        first, second = (
+            _answer(
+                "C", [_record("t", calls=[_call(partition=p) for p in sent])], [_repeat("t", "t")]
+            )
+            for sent in (own, twin)
+        )
+        assert verdict("t", [first], [second]) == expected
+
     def test_two_tests_that_both_leave_the_partition_header_out_still_repeat(self):
         read = _answer("C", [_record("t", calls=[_call(partition="none")])], [_repeat("t", "t")])
         assert verdict("t", [read, read], [read, read]) == COVERED
