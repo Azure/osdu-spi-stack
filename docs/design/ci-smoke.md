@@ -63,6 +63,15 @@ it back to the `az` cache. The lifecycle jobs in
 after the wait, so the `az` and `spi` steps that follow start from a fresh
 assertion. The smoke verify job runs no `az` step after its wait.
 
+The lifecycle provision jobs run `spi up` as one command that can outlast the
+one-hour tokens. A running `az` keeps the assertion it started with but rereads
+its token cache first, so their "Keep az on a renewable federated login" step
+runs [`scripts/renew_azure_login.sh`](../../scripts/renew_azure_login.sh) every
+180 seconds until the job ends. Each renewal logs in under a private
+`AZURE_CONFIG_DIR` and moves the new tokens into the shared cache. The smoke
+provision job renews its login only before retrying in another region, so its
+`spi up` still has to finish inside the first hour.
+
 Separate jobs give teardown a fresh login attempt; they do not guarantee
 authentication or deletion will succeed. Provisioning estimates are maintained
 in [deployment timing](deployment-lifecycle.md#timing-and-readiness), not as

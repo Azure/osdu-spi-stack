@@ -608,6 +608,19 @@ jobs:
             exit 1
           }
 
+      - name: Keep az on a renewable federated login
+        # One spi up can outlast az's cached tokens, and the assertion
+        # azure/login gave az expires in 5 minutes. The background renewal puts
+        # new tokens in the cache az reads until the job ends.
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+        run: |
+          set -euo pipefail
+          bash scripts/renew_azure_login.sh
+          nohup bash scripts/renew_azure_login.sh --every 180 \
+            < /dev/null > "$RUNNER_TEMP/renew-azure-login.log" 2>&1 &
+
       - name: spi up
         # The cold provision writes a new deploy record with maintenance set.
         env:

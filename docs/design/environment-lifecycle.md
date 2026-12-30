@@ -98,8 +98,9 @@ against fork jobs in other repositories: coordination with the fleet is the
 in-flight ones; ADR-029). The
 workflows run under a GitHub environment `azure-shared` on the same app
 registration as the smoke pipeline, reusing its job shape: one fresh OIDC
-login per job, token pre-caching, a renewable federated login for kubectl
-across the Flux wait and a second `azure/login` after it,
+login per job, token pre-caching, a renewable login for `az` during `spi up`, a
+renewable federated login for kubectl across the Flux wait and a second
+`azure/login` after it,
 `scripts/capture_diagnostics.sh` on failure
 ([ci-smoke.md](ci-smoke.md#authentication-over-a-long-deployment)). The sweeper cannot touch the shared
 RG: it selects on the `spi-stack-ci-*` name pattern and the sweep-eligibility
@@ -437,5 +438,6 @@ gh run watch
   `.github/workflows/env-reset.yml`
 - `scripts/export_environment.py`, `scripts/wait_for_flux_ready.sh`,
   `scripts/probe_gateway.sh`, `scripts/capture_diagnostics.sh`,
-  `scripts/drain_ephemeral_pins.sh`, `scripts/refresh_federated_token.sh`
+  `scripts/drain_ephemeral_pins.sh`, `scripts/refresh_federated_token.sh`,
+  `scripts/renew_azure_login.sh`
 - `.release-please-config.json`, `docs/tag-ruleset.json`

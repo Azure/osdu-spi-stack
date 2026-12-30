@@ -15,6 +15,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -1672,6 +1673,7 @@ class TestDrainScript:
 
 SMOKE = REPO_ROOT / ".github" / "workflows" / "smoke.yml"
 REFRESH_TOKEN_SCRIPT = REPO_ROOT / "scripts" / "refresh_federated_token.sh"
+RENEW_LOGIN_SCRIPT = REPO_ROOT / "scripts" / "renew_azure_login.sh"
 WAIT_STEP = "Wait for Flux Kustomizations to be Ready"
 KEEP_STEP = "Keep kubectl on a renewable federated login"
 LONG_WAIT_JOBS = [
@@ -1891,3 +1893,142 @@ class TestRefreshFederatedTokenScript:
         calls = int((tmp_path / "curl.calls").read_text(encoding="utf-8"))
         assert calls >= 3
         assert (tmp_path / "token").read_text(encoding="utf-8") == f"jwt-{calls}"
+
+
+class TestProvisionKeepsAzLoggedIn:
+    """`spi up` is one command that can outlast az's one-hour tokens, so the
+    provision jobs must renew them while it runs."""
+
+    @pytest.mark.parametrize("path", [ENV_UPGRADE, ENV_RESET], ids=["upgrade", "reset"])
+    def test_a_background_renewal_starts_before_spi_up(self, path):
+        steps = _steps(_workflow(path)["jobs"]["provision"])
+        names = list(steps)
+        keep = steps["Keep az on a renewable federated login"]
+
+        assert (
+            names.index("Azure login (OIDC)")
+            < names.index("Keep az on a renewable federated login")
+            < names.index("spi up")
+        )
+        assert keep["env"] == {
+            "AZURE_CLIENT_ID": "${{ secrets.AZURE_CLIENT_ID }}",
+            "AZURE_TENANT_ID": "${{ secrets.AZURE_TENANT_ID }}",
+        }
+        # The first renewal runs in the foreground, so a broken one fails the step.
+        assert "\nbash scripts/renew_azure_login.sh\n" in keep["run"]
+        background = re.search(
+            r"nohup bash scripts/renew_azure_login.sh --every (\d+) \\\n"
+            r"\s*< /dev/null > \"\$RUNNER_TEMP/[\w.-]+\" 2>&1 &\n",
+            keep["run"],
+        )
+        assert background, "the renewal must keep running in the background, detached"
+        assert int(background.group(1)) <= 300 - 60, "the assertion must stay inside 5 minutes"
+
+
+class TestRenewAzureLoginScript:
+    """scripts/renew_azure_login.sh against a stub `az` that writes the files the
+    real one keeps in AZURE_CONFIG_DIR."""
+
+    CACHE = "msal_token_cache.json"
+    ENTRIES = "service_principal_entries.json"
+
+    def _env(self, tmp_path: Path, az_fails_on: str = "") -> dict[str, str]:
+        shared = tmp_path / "azure"
+        shared.mkdir()
+        for name in (self.CACHE, self.ENTRIES):
+            (shared / name).write_text("old", encoding="utf-8")
+            os.utime(shared / name, (1, 1))
+        stubs = {
+            "curl": 'printf \'{"value": "jwt"}\'',
+            "az": f"""
+echo "$*" >> "{tmp_path}/az.calls"
+[ "$AZURE_CONFIG_DIR" != "{shared}" ] || exit 9
+[ -z "{az_fails_on}" ] || case "$*" in *"{az_fails_on}"*) exit 1 ;; esac
+case "$1" in
+  login) echo "$*" > "$AZURE_CONFIG_DIR/{self.ENTRIES}" ;;
+  account) echo "$4" >> "$AZURE_CONFIG_DIR/{self.CACHE}"
+    touch -t 200001010000 "$AZURE_CONFIG_DIR/{self.CACHE}" ;;
+esac""",
+        }
+        for name, body in stubs.items():
+            stub = tmp_path / name
+            stub.write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8")
+            stub.chmod(0o755)
+        return {
+            "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+            "AZURE_CONFIG_DIR": str(shared),
+            "AZURE_CLIENT_ID": "client",
+            "AZURE_TENANT_ID": "tenant",
+            "ACTIONS_ID_TOKEN_REQUEST_URL": "https://token.actions.example/id?api-version=2.0",
+            "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "request-token",
+        }
+
+    def _run(self, env: dict[str, str], *args: str, prefix: tuple[str, ...] = ()):
+        return run_process(
+            [*prefix, "bash", str(RENEW_LOGIN_SCRIPT), *args],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_new_tokens_replace_the_shared_ones(self, tmp_path):
+        started = time.time()
+        result = self._run(self._env(tmp_path))
+
+        assert result.returncode == 0, result.stderr
+        shared = tmp_path / "azure"
+        entry = (shared / self.ENTRIES).read_text(encoding="utf-8")
+        assert "--username client --tenant tenant --federated-token jwt" in entry
+        assert (shared / self.CACHE).read_text(encoding="utf-8").splitlines() == [
+            "https://management.azure.com",
+            "https://graph.microsoft.com",
+            "6dae42f8-4368-4678-94ff-3960e28e3630",
+            "https://vault.azure.net",
+        ]
+        # A running az skips a cache file no newer than its last read.
+        assert (shared / self.CACHE).stat().st_mtime >= started - 1
+        assert sorted(path.name for path in shared.iterdir()) == [self.CACHE, self.ENTRIES]
+
+    @pytest.mark.parametrize("failure", ["login", "https://vault.azure.net"])
+    def test_a_failed_renewal_leaves_the_shared_login_alone(self, tmp_path, failure):
+        result = self._run(self._env(tmp_path, az_fails_on=failure))
+
+        assert result.returncode == 1
+        assert "could not renew the Azure login" in result.stderr
+        shared = tmp_path / "azure"
+        assert {path.name: path.read_text(encoding="utf-8") for path in shared.iterdir()} == {
+            self.CACHE: "old",
+            self.ENTRIES: "old",
+        }
+
+    @pytest.mark.parametrize("missing", ["AZURE_CLIENT_ID", "AZURE_TENANT_ID"])
+    def test_a_missing_variable_exits_2(self, tmp_path, missing):
+        env = self._env(tmp_path)
+        del env[missing]
+
+        result = self._run(env)
+
+        assert result.returncode == 2
+        assert f"{missing} is not set" in result.stderr
+
+    def test_every_retries_after_a_failed_renewal(self, tmp_path):
+        env = self._env(tmp_path, az_fails_on="login")
+        calls = tmp_path / "az.calls"
+        loop = subprocess.Popen(
+            ["bash", str(RENEW_LOGIN_SCRIPT), "--every", "1"],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                if calls.exists() and len(calls.read_text(encoding="utf-8").splitlines()) >= 2:
+                    break
+                time.sleep(0.1)
+            else:
+                pytest.fail("the loop stopped renewing after a failure")
+            assert loop.poll() is None
+        finally:
+            loop.kill()
+            loop.wait()
