@@ -48,7 +48,7 @@ The reviewer reads one test class at a time and writes a record for each test. C
 |---|---|
 | `runs` | `yes`, or why the test sends nothing: excluded, disabled, setting off, or empty |
 | `intent` | One sentence that claims only what the test asserts |
-| `calls` | Each request: its role (under test, setup, read back, cleanup), verb, path, expected status, and caller |
+| `calls` | Each request: its role (under test, setup, read back, cleanup), verb, path, expected status, and caller. A call under test also holds whether it carries `data-partition-id`: `sent`, `blank`, or `none` |
 | `weak` | Empty, or one sentence on what the method name promises and the code does not produce or would not notice missing |
 | `checks` | Each assertion on the calls under test and read back, including those made inside helpers |
 | `repeats` | The matching test in the other suite, whether both send the same input, and the checks only one of them makes |
@@ -76,6 +76,7 @@ The reviewer reads one test class at a time and writes a record for each test. C
 | `sends nothing` | `runs` is anything but `yes` in every read of the test |
 | `keep` | Any other test |
 
+- **Partition header.** A test is `keep` when any read of it and any read of its counterpart differ on whether the call under test carries `data-partition-id`, whatever the reads say about the input. Client code adds this header out of sight, so a reader can note the difference and still call the input the same. A missing `content-type` or `correlation-id` does not separate two tests unless one of them is about its absence: some integration helpers never send `correlation-id`, and comparing it would keep every test in those suites.
 - **Confirming read.** Both classes of a pair are read, each comparing itself with the other. When a pair has a test on the first two verdicts, both classes are read again. A check that any of the four reads assigns to this test alone counts against covering it.
 - **Third read.** When the two reads of a class disagree on what one of its tests checks, the class is read a third time. Each test then keeps the record nearest the checks that at least two of the three reads list; with no third answer, the first read stands. A test the first read leaves out is added when both later reads hold it. Reads that only shorten a field's path (`field id` for `field records.id`) agree. The settled record is what the page shows, and it never makes a test safer to drop: the verdicts still rest on the first four reads.
 - **Classes.** A class is listed as one that can stop only when no test in it is `keep`. A reported test that the first read leaves out stays on the list, as `keep` unless the later reads say it sends nothing. The page separates classes that lose nothing from classes that lose a content-type check. The list is a proposal: the CLI edits no descriptor, and a person confirms each pair against its source before excluding the class.
