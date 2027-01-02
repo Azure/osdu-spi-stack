@@ -84,6 +84,9 @@ spec:
         value: schemachangedtopic
       - name: SERVICE_BUS_ENABLED
         value: "true"
+      # The service defaults to off; its upstream acceptance tests need the delete API.
+      - name: SCHEMA_DELETE_ENABLED
+        value: "true"
       - name: PARTITION_SERVICE_ENDPOINT
         value: http://partition/api/partition/v1
       - name: ENTITLEMENTS_SERVICE_ENDPOINT
